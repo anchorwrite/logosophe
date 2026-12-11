@@ -62,7 +62,7 @@ interface Filters {
   sortOrder: 'asc' | 'desc';
 }
 
-export default function UserManagement() {
+export default function UserManagement({canDeleteAccounts=false}:{canDeleteAccounts?:boolean}) {
   const { showToast } = useToast();
   const [users, setUsers] = useState<UserInfo[]>([]);
   const [pagination, setPagination] = useState<Pagination>({
@@ -203,6 +203,7 @@ export default function UserManagement() {
   };
 
   const openConfirmDialog = async (action: 'logout' | 'block' | 'unblock' | 'delete', user: UserInfo) => {
+    if (action === 'delete' && !canDeleteAccounts) return;
     if (action === 'delete') {
       // Check for published content before showing delete dialog
       try {
@@ -491,7 +492,7 @@ export default function UserManagement() {
                             </Button>
                           )}
                           {/* Only show delete button for non-Credentials provider users */}
-                          {user.provider !== 'Credentials' && (
+                          {canDeleteAccounts && user.provider !== 'Credentials' && (
                             <Button
                               size="1"
                               variant="soft"

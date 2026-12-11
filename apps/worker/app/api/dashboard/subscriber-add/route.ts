@@ -1,3 +1,4 @@
+import { subscriberRoleStatements } from '@/lib/subscriber-management';
 import { NextResponse } from "next/server";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { auth } from "@/auth";
@@ -49,126 +50,28 @@ export async function POST(request: Request) {
       SELECT Email FROM Subscribers WHERE Email = ?
     `).bind(body.Id).first();
 
-    if (existingSubscriber) {
-      // Subscriber exists, check if they need tenant assignments updated
-      console.log('Subscriber already exists, updating tenant assignments');
-      
-      // Update subscriber record with new values
-      await db.prepare(`
-        UPDATE Subscribers SET
-          Name = ?,
-          Provider = ?,
-          Active = ?,
-          Banned = ?,
-          Post = ?,
-          Moderate = ?,
-          Track = ?,
-          UpdatedAt = ?
-        WHERE Email = ?
-      `).bind(
-        body.Name,
-        body.Provider,
-        body.Active ? 1 : 0,
-        body.Banned ? 1 : 0,
-        body.Post ? 1 : 0,
-        body.Moderate ? 1 : 0,
-        body.Track ? 1 : 0,
-        body.CreatedAt,
-        body.Id
-      ).run();
-    } else {
-      // Create new subscriber record
-      await db.prepare(`
-        INSERT INTO Subscribers (
-          Email,
-          Name,
-          Provider,
-          Active,
-          Banned,
-          Post,
-          Moderate,
-          Track,
-          Joined,
-          CreatedAt,
-          UpdatedAt
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).bind(
-        body.Id,
-        body.Name,
-        body.Provider,
-        body.Active ? 1 : 0,
-        body.Banned ? 1 : 0,
-        body.Post ? 1 : 0,
-        body.Moderate ? 1 : 0,
-        body.Track ? 1 : 0,
-        body.Joined,
-        body.CreatedAt,
-        body.CreatedAt
-      ).run();
+    if (existingSubscriber) return NextResponse.json({error:'Subscriber already exists. Use Subscriber Update.'},{status:409});
+    if (body.TenantIds !== undefined && (!Array.isArray(body.TenantIds) || body.TenantIds.some(id=>typeof id!=='string'))) {
+      return NextResponse.json({error:'Invalid tenants'},{status:400});
     }
-
-    // Add subscriber to specified tenants following proper RBAC onboarding flow
-    let validTenantsProcessed = 0;
-    
-    // Clear existing tenant assignments to ensure clean slate
-    await db.prepare(`
-      DELETE FROM TenantUsers WHERE Email = ?
-    `).bind(body.Id).run();
-    
-    await db.prepare(`
-      DELETE FROM UserRoles WHERE Email = ?
-    `).bind(body.Id).run();
-    
-    if (body.TenantIds && body.TenantIds.length > 0) {
-      for (const tenantId of body.TenantIds) {
-        // Verify tenant exists
-        const tenant = await db.prepare(`
-          SELECT Id FROM Tenants WHERE Id = ?
-        `).bind(tenantId).first();
-
-        if (tenant) {
-          // Step 1: Add user to TenantUsers with 'user' role (base role)
-          await db.prepare(`
-            INSERT OR IGNORE INTO TenantUsers (TenantId, Email, RoleId, CreatedAt, UpdatedAt)
-            VALUES (?, ?, 'user', datetime('now'), datetime('now'))
-          `).bind(tenantId, body.Id).run();
-          
-          // Step 2: Add 'subscriber' role to UserRoles (additional capability)
-          await db.prepare(`
-            INSERT OR IGNORE INTO UserRoles (TenantId, Email, RoleId)
-            VALUES (?, ?, 'subscriber')
-          `).bind(tenantId, body.Id).run();
-          
-          validTenantsProcessed++;
-        }
-      }
-    }
-    
-    // If no tenants were specified or none were valid, add to default tenant
-    if (validTenantsProcessed === 0) {
-      // Get the first available tenant
-      const firstTenant = await db.prepare(`
-        SELECT Id FROM Tenants ORDER BY Name ASC LIMIT 1
-      `).first() as { Id: string } | undefined;
-      
-      if (firstTenant) {
-        // Step 1: Add user to TenantUsers with 'user' role (base role)
-        await db.prepare(`
-          INSERT OR IGNORE INTO TenantUsers (TenantId, Email, RoleId, CreatedAt, UpdatedAt)
-          VALUES (?, ?, 'user', datetime('now'), datetime('now'))
-        `).bind(firstTenant.Id, body.Id).run();
-        
-        // Step 2: Add 'subscriber' role to UserRoles (additional capability)
-        await db.prepare(`
-          INSERT OR IGNORE INTO UserRoles (TenantId, Email, RoleId)
-          VALUES (?, ?, 'subscriber')
-        `).bind(firstTenant.Id, body.Id).run();
-      }
-    }
+    const allTenants = await db.prepare('SELECT Id FROM Tenants ORDER BY Name ASC').all<{Id:string}>();
+    const tenantIds = [...new Set(body.TenantIds ?? [])];
+    if (tenantIds.some(id=>!allTenants.results.some(tenant=>tenant.Id===id))) return NextResponse.json({error:'Invalid tenant'},{status:400});
+    if (!tenantIds.length && allTenants.results[0]) tenantIds.push(allTenants.results[0].Id);
+    await db.batch([
+      db.prepare(`INSERT INTO Subscribers(Email,Name,Provider,Active,Banned,Post,Moderate,Track,Joined,CreatedAt,UpdatedAt)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?)`).bind(body.Id,body.Name,body.Provider,Number(Boolean(body.Active)),Number(Boolean(body.Banned)),
+          Number(Boolean(body.Post)),Number(Boolean(body.Moderate)),Number(Boolean(body.Track)),body.Joined,body.CreatedAt,body.CreatedAt),
+      ...tenantIds.flatMap(tenantId=>[
+        db.prepare(`INSERT INTO TenantUsers(TenantId,Email,RoleId) VALUES(?,?,'user') ON CONFLICT(TenantId,Email) DO NOTHING`).bind(tenantId,body.Id),
+        db.prepare(`INSERT INTO UserRoles(TenantId,Email,RoleId) VALUES(?,?,'user') ON CONFLICT(TenantId,Email,RoleId) DO NOTHING`).bind(tenantId,body.Id),
+      ]),
+      ...subscriberRoleStatements(db,body.Id),
+    ]);
 
     return NextResponse.json({ 
       success: true, 
-      message: existingSubscriber ? "Subscriber updated successfully" : "Subscriber added successfully",
+      message: "Subscriber added successfully",
       subscriber: {
         Email: body.Id,
         Name: body.Name,

@@ -1,3 +1,4 @@
+import { isSystemAdmin } from '@/lib/access';
 import { auth } from '@/auth';
 import { redirect } from 'next/navigation';
 import { Container, Box, Card, Text, Heading } from '@radix-ui/themes';
@@ -32,7 +33,6 @@ async function getSubscribers(db: D1Database): Promise<Subscriber[]> {
       s.Moderate,
       s.Track
     FROM Subscribers s
-    WHERE s.Active = TRUE
     ORDER BY s.CreatedAt DESC
   `).all();
   return (result.results as unknown) as Subscriber[];
@@ -48,9 +48,7 @@ export default async function SubscriberUpdatePage() {
   const db = env.DB;
   
   // Check if user is admin
-  const isAdmin = await db.prepare(
-    'SELECT 1 FROM Credentials WHERE Email = ?'
-  ).bind(session.user.email).first();
+  const isAdmin = await isSystemAdmin(session.user.email,db);
 
   if (!isAdmin) {
     redirect('/harbor');

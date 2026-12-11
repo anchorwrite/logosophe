@@ -44,16 +44,18 @@ export async function GET(
     }
 
     const result = await db.prepare(`
-      SELECT 
-        ur.Email,
-        s.Name as UserName,
-        ur.RoleId,
-        r.Name as RoleName
-      FROM UserRoles ur
-      JOIN Subscribers s ON ur.Email = s.Email
-      JOIN Roles r ON ur.RoleId = r.Id
-      WHERE ur.TenantId = ?
-      ORDER BY s.Name ASC
+      WITH member_roles AS (
+        SELECT TenantId,Email,RoleId FROM TenantUsers
+        UNION SELECT TenantId,Email,RoleId FROM UserRoles
+      )
+      SELECT tu.Email,COALESCE(s.Name,u.name,tu.Email) AS UserName,
+        mr.RoleId,COALESCE(r.Name,mr.RoleId) AS RoleName
+      FROM TenantUsers tu
+      LEFT JOIN Subscribers s ON s.Email=tu.Email
+      LEFT JOIN "user" u ON u.email=tu.Email
+      JOIN member_roles mr ON mr.Email=tu.Email AND mr.TenantId=tu.TenantId
+      LEFT JOIN Roles r ON r.Id=mr.RoleId
+      WHERE tu.TenantId=? ORDER BY UserName
     `).bind(id).all();
 
     return NextResponse.json({ results: result.results });

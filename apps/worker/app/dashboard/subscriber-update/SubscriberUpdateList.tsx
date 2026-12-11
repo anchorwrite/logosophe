@@ -115,7 +115,7 @@ export function SubscriberUpdateList({ subscribers }: SubscriberUpdateListProps)
   const getFilteredAndSortedData = () => {
     let filteredData = subscribers.filter(subscriber => 
       subscriber.Email.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      subscriber.Name.toLowerCase().includes(searchTerm.toLowerCase())
+      (subscriber.Name ?? '').toLowerCase().includes(searchTerm.toLowerCase())
     ).filter(isFiltered);
 
     if (sortField) {
