@@ -68,7 +68,7 @@ export default async function UserManagementPage() {
   return (
     <Container size="3">
       <Box py="6">
-        <UserManagement />
+        <UserManagement canDeleteAccounts={isAdmin} />
       </Box>
     </Container>
   );

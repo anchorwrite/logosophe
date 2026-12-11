@@ -54,23 +54,27 @@ export function SubscriberUpdateForm({ subscriber, onUpdateComplete }: Subscribe
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [roles, setRoles] = useState<Role[]>([]);
   const [tenantsLoading, setTenantsLoading] = useState(true);
+  const [membershipsReady,setMembershipsReady]=useState(false);
+  const [membershipError,setMembershipError]=useState('');
   // Roles per tenant as loaded (current) and as edited (desired); absent tenant = not a member
   const [currentRoles, setCurrentRoles] = useState<TenantRoleMap>({});
   const [desiredRoles, setDesiredRoles] = useState<TenantRoleMap>({});
   const [formData, setFormData] = useState<Subscriber>({
     Email: subscriber.Email,
-    Name: subscriber.Name,
-    Provider: subscriber.Provider,
-    Active: subscriber.Active,
-    Banned: subscriber.Banned,
-    Post: subscriber.Post,
-    Moderate: subscriber.Moderate,
-    Track: subscriber.Track
+    Name: subscriber.Name ?? '',
+    Provider: subscriber.Provider ?? '',
+    Active: Boolean(subscriber.Active),
+    Banned: Boolean(subscriber.Banned),
+    Post: Boolean(subscriber.Post),
+    Moderate: Boolean(subscriber.Moderate),
+    Track: Boolean(subscriber.Track)
   });
 
   // Load the tenants this admin manages, the assignable roles, and the subscriber's roles per tenant
   const loadMemberships = async () => {
     setTenantsLoading(true);
+    setMembershipsReady(false);
+    setMembershipError('');
     try {
       const [tenantsResponse, rolesResponse] = await Promise.all([fetch('/api/tenant'), fetch('/api/roles')]);
       if (!tenantsResponse.ok) throw new Error('Failed to fetch tenants');
@@ -91,7 +95,9 @@ export function SubscriberUpdateForm({ subscriber, onUpdateComplete }: Subscribe
       }));
       setCurrentRoles(memberships);
       setDesiredRoles(memberships);
+      setMembershipsReady(true);
     } catch (error) {
+      setMembershipError(error instanceof Error ? error.message : 'Failed to load memberships');
       console.error('Error loading tenant memberships:', error);
       showToast({
         title: 'Error',
@@ -129,6 +135,7 @@ export function SubscriberUpdateForm({ subscriber, onUpdateComplete }: Subscribe
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!membershipsReady || tenantsLoading) return;
     setIsLoading(true);
 
     try {
@@ -292,6 +299,8 @@ export function SubscriberUpdateForm({ subscriber, onUpdateComplete }: Subscribe
           <Text as="label" size="2" weight="bold" mb="1">
             Tenants
           </Text>
+          {membershipError && <Box role="alert" mb="2"><Text color="red">{membershipError}</Text>
+            <Button type="button" variant="soft" onClick={()=>void loadMemberships()}>Retry loading tenants</Button></Box>}
           {tenantsLoading ? (
             <Text size="2" color="gray">Loading tenants…</Text>
           ) : tenants.length === 0 ? (
@@ -341,7 +350,7 @@ export function SubscriberUpdateForm({ subscriber, onUpdateComplete }: Subscribe
         </Button>
         <Button
           type="submit"
-          disabled={isLoading}
+          disabled={isLoading || tenantsLoading || !membershipsReady}
         >
           {isLoading ? 'Updating...' : 'Update Subscriber'}
         </Button>

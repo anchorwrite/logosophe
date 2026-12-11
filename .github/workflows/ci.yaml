@@ -33,5 +33,8 @@ jobs:
           yarn --version
           yarn install --immutable
       
+      - name: Subscriber and role regression checks
+        run: yarn workspace worker test:unit
+
       - name: Build
         run: yarn build

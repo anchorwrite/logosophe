@@ -1,3 +1,5 @@
+import { subscriberRoleStatements } from '@/lib/subscriber-management';
+import { eraseSubscriber } from '@/lib/erase-account';
 import { NextResponse } from "next/server";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { auth } from "@/auth";
@@ -41,7 +43,6 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json() as Subscriber;
-    console.log('Received request body:', body);
     const { env } = await getCloudflareContext({async: true});
     const db = env.DB;
 
@@ -313,27 +314,21 @@ export async function POST(request: Request) {
           return NextResponse.json({ error: "Missing updateId" }, { status: 400 });
         }
 
-        // Build the update query dynamically based on the form data
-        const updates: string[] = [];
-        const values: any[] = [];
-
-        Object.entries(body).forEach(([key, val]) => {
-          if (key !== 'op' && key !== 'updateId' && val !== undefined) {
-            updates.push(`${key} = ?`);
-            values.push(val);
-          }
-        });
-
-        if (updates.length === 0) {
-          return NextResponse.json({ error: "No fields to update" }, { status: 400 });
+        const editable = ['Name','Provider','Active','Banned','Post','Moderate','Track'];
+        if (body.Email !== undefined && body.Email !== body.updateId) return NextResponse.json({error:'Email cannot be changed'},{status:400});
+        const entries = Object.entries(body).filter(([key])=>!['op','updateId','Email'].includes(key));
+        if (!entries.length || entries.some(([key,value])=>!editable.includes(key) ||
+          (['Active','Banned','Post','Moderate','Track'].includes(key)
+            ? typeof value!=='boolean' && value!==0 && value!==1 : typeof value!=='string'))) {
+          return NextResponse.json({error:'Invalid subscriber fields'},{status:400});
         }
-
-        values.push(body.updateId);
-        await db.prepare(`
-          UPDATE Subscribers 
-          SET ${updates.join(', ')} 
-          WHERE Email = ?
-        `).bind(...values).run();
+        const exists = await db.prepare('SELECT 1 FROM Subscribers WHERE Email=?').bind(body.updateId).first();
+        if (!exists) return NextResponse.json({error:'Subscriber not found'},{status:404});
+        await db.batch([
+          db.prepare(`UPDATE Subscribers SET ${entries.map(([key])=>`"${key}"=?`).join(',')},UpdatedAt=CURRENT_TIMESTAMP WHERE Email=?`)
+            .bind(...entries.map(([,value])=>typeof value==='boolean'?Number(value):value),body.updateId),
+          ...subscriberRoleStatements(db,body.updateId),
+        ]);
 
         return NextResponse.json("Record updated successfully");
       }
@@ -349,19 +344,12 @@ export async function POST(request: Request) {
           return NextResponse.json({ error: "Only system admins can delete other users' emails" }, { status: 401 });
         }
 
-        // Delete subscriber role from UserRoles (but keep basic user role)
-        await db.prepare(
-          'DELETE FROM UserRoles WHERE Email = ? AND RoleId = "subscriber"'
-        ).bind(body.Id).run();
-
-        // Don't delete from TenantUsers - keep basic tenant membership
-        // The user should retain their basic 'user' role for basic access
-
-        // Soft delete the subscriber record instead of hard deleting
-        // Also reset verification fields so user can re-verify if they resubscribe
-        await db.prepare(
-          'UPDATE Subscribers SET Active = FALSE, Left = CURRENT_TIMESTAMP, EmailVerified = NULL, VerificationToken = NULL, VerificationExpires = NULL WHERE Email = ?'
-        ).bind(body.Id).run();
+        // Retain the identity and basic memberships; revoke only subscription capability.
+        await db.batch([
+          db.prepare(`UPDATE Subscribers SET Active=0,Left=CURRENT_TIMESTAMP,EmailVerified=NULL,
+            VerificationToken=NULL,VerificationExpires=NULL,UpdatedAt=CURRENT_TIMESTAMP WHERE Email=?`).bind(body.Id),
+          ...subscriberRoleStatements(db,body.Id),
+        ]);
 
         return NextResponse.json("Record deleted successfully");
       }
@@ -415,88 +403,7 @@ export async function POST(request: Request) {
         }
 
         try {
-          // Start with the most dependent tables and work backwards
-          
-          // Delete message attachments and links
-          await db.prepare(`
-            DELETE FROM MessageAttachments 
-            WHERE MessageId IN (
-              SELECT Id FROM Messages WHERE SenderEmail = ? OR Id IN (
-                SELECT MessageId FROM MessageRecipients WHERE RecipientEmail = ?
-              )
-            )
-          `).bind(email, email).run();
-
-          // Delete message recipients
-          await db.prepare(`
-            DELETE FROM MessageRecipients 
-            WHERE MessageId IN (
-              SELECT Id FROM Messages WHERE SenderEmail = ? OR Id IN (
-                SELECT MessageId FROM MessageRecipients WHERE RecipientEmail = ?
-              )
-            )
-          `).bind(email, email).run();
-
-          // Delete messages
-          await db.prepare(`
-            DELETE FROM Messages 
-            WHERE SenderEmail = ? OR Id IN (
-              SELECT MessageId FROM MessageRecipients WHERE RecipientEmail = ?
-            )
-          `).bind(email, email).run();
-
-          // Delete workflow messages and history
-          await db.prepare(`
-            DELETE FROM WorkflowMessages 
-            WHERE SenderEmail = ?
-          `).bind(email).run();
-
-          await db.prepare(`
-            DELETE FROM WorkflowHistory 
-            WHERE InitiatorEmail = ? OR CompletedBy = ? OR DeletedBy = ? OR EventPerformedBy = ?
-          `).bind(email, email, email, email).run();
-
-          // Delete workflow participants
-          await db.prepare(`
-            DELETE FROM WorkflowParticipants 
-            WHERE ParticipantEmail = ?
-          `).bind(email).run();
-
-          // Delete media files uploaded by this user
-          await db.prepare(`
-            DELETE FROM MediaFiles 
-            WHERE UploadedBy = ?
-          `).bind(email).run();
-
-          // Delete media access records
-          await db.prepare(`
-            DELETE FROM MediaAccess 
-            WHERE GrantedBy = ?
-          `).bind(email).run();
-
-          // Delete user blocks
-          await db.prepare(`
-            DELETE FROM UserBlocks 
-            WHERE BlockedEmail = ? OR BlockerEmail = ?
-          `).bind(email, email).run();
-
-          // Delete user roles
-          await db.prepare(`
-            DELETE FROM UserRoles 
-            WHERE Email = ?
-          `).bind(email).run();
-
-          // Delete tenant users
-          await db.prepare(`
-            DELETE FROM TenantUsers 
-            WHERE Email = ?
-          `).bind(email).run();
-
-          // Finally, delete the subscriber record
-          await db.prepare(`
-            DELETE FROM Subscribers 
-            WHERE Email = ?
-          `).bind(email).run();
+          await eraseSubscriber(env as any,email);
 
           return NextResponse.json("Subscriber and all associated records hard deleted successfully");
         } catch (error) {
