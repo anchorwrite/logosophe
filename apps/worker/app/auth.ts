@@ -1,4 +1,6 @@
 import { betterAuth } from 'better-auth';
+import { createAuthMiddleware } from 'better-auth/api';
+import { isTestLinkToken, testLinkAuthGuard } from '@/lib/test-session-access';
 import { magicLink, admin } from 'better-auth/plugins';
 import { getCloudflareContext } from '@opennextjs/cloudflare';
 import { headers as nextHeaders } from 'next/headers';
@@ -129,6 +131,7 @@ export async function createAuth() {
   };
 
   return betterAuth({
+    hooks: { before: createAuthMiddleware(testLinkAuthGuard(db)) },
     database: db,
     secret: getEnvVar('AUTH_SECRET'),
     baseURL: getEnvVar('AUTH_URL') || 'https://www.logosophe.com',
@@ -188,6 +191,11 @@ export async function createAuth() {
     },
     databaseHooks: {
       session: {
+        delete: {
+          before: async (session, context) => {
+            if (context?.path === '/sign-out' && await isTestLinkToken(db, session.token)) return false;
+          },
+        },
         create: {
           after: async (session) => {
             try {
