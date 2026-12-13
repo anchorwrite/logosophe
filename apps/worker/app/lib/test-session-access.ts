@@ -49,15 +49,14 @@ export function testLinkAuthGuard(db: D1Database) {
     path?: string;
     context: { authCookies: { sessionToken: { name: string } }; secret: string };
     getSignedCookie: (name: string, secret: string) => Promise<string | false | null>;
-    error: (status: 'UNAUTHORIZED', body: { message: string }) => unknown;
   }) => {
     if (ctx.path === '/sign-out') return;
     const token = await ctx.getSignedCookie(ctx.context.authCookies.sessionToken.name, ctx.context.secret);
     if (token && await isTestLinkToken(db, token)) {
       // A null before-hook return would be ignored by Better Auth. Clear the
-      // cookie for this lookup so its normal get-session endpoint returns null.
-      if (ctx.path === '/get-session') return { context: { headers: new Headers({ cookie: '' }) } };
-      throw ctx.error('UNAUTHORIZED', { message: 'Use the sign-in link to start a new browser session.' });
+      // cookie for this request: session lookup returns null, protected actions
+      // require authentication, and public sign-in routes remain usable.
+      return { context: { headers: new Headers({ cookie: '' }) } };
     }
   };
 }

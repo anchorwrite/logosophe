@@ -27,7 +27,8 @@ try{
  const context=(token,path)=>({path,context:{authCookies:{sessionToken:{name:'session'}},secret:'test-secret'},getSignedCookie:async()=>token,error:(status,body)=>Object.assign(new Error(body.message),{status})});
  const rejected=await guard(context('existing-reviewer-url','/get-session'));
  assert.equal(rejected.context.headers.get('cookie'),'','A legacy grant cookie must be removed from session lookups');
- await assert.rejects(guard(context('existing-reviewer-url','/list-sessions')),e=>e.status==='UNAUTHORIZED');
+ assert.equal((await guard(context('existing-reviewer-url','/list-sessions'))).context.headers.get('cookie'),'');
+ assert.equal((await guard(context('existing-reviewer-url','/sign-in/social'))).context.headers.get('cookie'),'','Legacy cookies must not prevent a fresh sign-in');
  assert.equal(await guard(context('normal-session','/get-session')),undefined);
  assert.equal(await guard(context('existing-reviewer-url','/sign-out')),undefined,'Sign-out must clear the cookie without destroying the grant');
  const grantBefore=sqlite.prepare('SELECT * FROM session WHERE id=\'grant\'').get();
