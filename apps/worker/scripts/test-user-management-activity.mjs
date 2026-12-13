@@ -65,7 +65,7 @@ try{
  assert.equal(byEmail(untouched).lastActivity,null,'An admin action targeting a user is not activity by that user');
  assert.equal(byEmail(invited).hasSignedIn,false);assert.equal(byEmail(invited).lastLogin,null);
  assert.equal(byEmail(grant).webSessionCount,0,'An unused reviewer link is not a signed-in browser');assert.equal(byEmail(grant).lastLogin,null,'Grant creation is not a login');
- assert.equal(byEmail(used).webSessionCount,2,'Used legacy source and real browser sessions remain valid');
+ assert.equal(byEmail(used).webSessionCount,1,'Only the separate browser session is counted; a link grant is not a session');
  assert.ok(Date.parse(byEmail(used).lastLogin)<Date.now(),'Reviewer expiry must not become Last Login');
  assert.ok(Math.abs(Date.parse(byEmail(active).lastLogin)-Date.parse(at(-5)))<10000,'Last Login uses actual login, not expiry/future/deleted logs');
  assert.equal(byEmail(active).lastActivityType,'read_story');

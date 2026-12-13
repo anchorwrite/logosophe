@@ -6,6 +6,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCloudflareContext } from '@opennextjs/cloudflare';
 import { createAuth } from '@/auth';
+import { createTestBrowserSession } from '@/lib/test-session-access';
 import { safeRedirectPath } from '@/lib/safe-redirect';
 
 export async function GET(request: NextRequest) {
@@ -25,23 +26,11 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(new URL('/dashboard/test-users?error=no-token', baseURL));
   }
 
-  // Validate token against TestSessions
-  const testSession = await env.DB
-    .prepare('SELECT TestUserEmail FROM TestSessions WHERE SessionToken = ?')
-    .bind(token)
-    .first<{ TestUserEmail: string }>();
-
-  if (!testSession) {
+  const browser = await createTestBrowserSession(env.DB, token);
+  if (!browser) {
     return NextResponse.redirect(new URL('/dashboard/test-users?error=invalid-token', baseURL));
   }
 
-  // Update last accessed timestamp
-  await env.DB
-    .prepare('UPDATE TestSessions SET LastAccessed = ? WHERE SessionToken = ?')
-    .bind(new Date().toISOString(), token)
-    .run();
-
-  // Get BA context for cookie name and secret
   const baAuth = await createAuth();
   const ctx = await baAuth.$context;
   const secret = ctx.secret;
@@ -57,18 +46,18 @@ export async function GET(request: NextRequest) {
     false,
     ['sign']
   );
-  const signatureBuffer = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(token));
+  const signatureBuffer = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(browser.token));
   const signatureB64 = btoa(String.fromCharCode(...new Uint8Array(signatureBuffer)));
   // BA's signCookieValue does: encodeURIComponent(`${value}.${signature}`)
   // Set-Cookie header must contain this encoded value directly — do NOT use
   // NextResponse.cookies.set() which calls encodeURIComponent again (double-encode).
-  const cookieValue = encodeURIComponent(`${token}.${signatureB64}`);
+  const cookieValue = encodeURIComponent(`${browser.token}.${signatureB64}`);
 
   const httpOnly = cookieAttributes.httpOnly ?? true;
   const secure = cookieAttributes.secure ?? true;
   const sameSite = (cookieAttributes.sameSite as string) ?? 'lax';
   const path = cookieAttributes.path ?? '/';
-  const maxAge = 30 * 24 * 60 * 60;
+  const maxAge = Math.max(0, Math.floor((Date.parse(browser.expiresAt) - Date.now()) / 1000));
 
   const sameSiteStr = sameSite.charAt(0).toUpperCase() + sameSite.slice(1);
   const cookieParts = [`${cookieName}=${cookieValue}`];
@@ -81,5 +70,7 @@ export async function GET(request: NextRequest) {
   const redirectResponse = NextResponse.redirect(new URL(callbackUrl, baseURL));
   redirectResponse.headers.append('set-cookie', cookieParts.join('; '));
 
+  redirectResponse.headers.set('Cache-Control', 'private, no-store');
+  redirectResponse.headers.set('Referrer-Policy', 'no-referrer');
   return redirectResponse;
 }

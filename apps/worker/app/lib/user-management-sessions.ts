@@ -3,7 +3,7 @@ export function userManagementSessionSql(includeMobileSessions: boolean, restric
   const webSessionCount = `(SELECT COUNT(*) FROM "session" ws
     WHERE ws.userId = u.id AND julianday(ws.expiresAt) > julianday('now')
       AND NOT EXISTS (SELECT 1 FROM TestSessions link
-        WHERE link.SessionToken = ws.token AND link.LastAccessed IS NULL))`;
+        WHERE link.SessionToken = ws.token))`;
   // Logosophe has no companion app or MobileSessions table.
   const mobileSessionCount = includeMobileSessions ? `(SELECT COUNT(*) FROM MobileSessions ms
     WHERE u.id IS NOT NULL AND ms.email = combined_users.user_email AND julianday(ms.expires_at) > julianday('now')

@@ -1,0 +1,3 @@
+Admin Logout removes browser sessions (including test-link-derived sessions) and, where supported, mobile sessions and pending mobile exchanges. Reusable Test Users links are grants and remain valid. Old cookies containing a grant token no longer authenticate; reopen the same link to start a new browser session. Explicit link revocation in Test Users still removes linked sessions.
+
+Production deploy applies the additive migration before the Worker. Development database setup: `yarn wrangler d1 execute logosophe --local --config apps/worker/wrangler.jsonc --file packages/database/migrations/0040_test_browser_sessions.sql`. No reviewer URL or account changes are required.

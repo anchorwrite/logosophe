@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/auth';
+import { logoutUser } from '@/lib/test-session-access';
 import { getCloudflareContext } from '@opennextjs/cloudflare';
 import { isSystemAdmin } from '@/lib/access';
 import { NormalizedLogging, extractRequestContext } from '@/lib/normalized-logging';
@@ -39,10 +40,7 @@ export async function POST(
       return NextResponse.json({ error: 'User not found' }, { status: 404 });
     }
 
-    // Delete all active sessions for this user
-    const result = await db.prepare(
-      'DELETE FROM "session" WHERE userId = ? AND expiresAt > datetime("now")'
-    ).bind(user.id).run();
+    const sessionsRemoved = await logoutUser(db, email, user.id);
 
     // Log the action
     const { ipAddress, userAgent } = extractRequestContext(request);
@@ -64,7 +62,7 @@ export async function POST(
     return NextResponse.json({ 
       success: true, 
       message: `Logged out user ${email}`,
-      sessionsRemoved: result.meta.changes
+      sessionsRemoved
     });
 
   } catch (error) {

@@ -29,6 +29,18 @@ jobs:
           yarn --version
           yarn install --immutable
       
+      - name: Record D1 recovery bookmark
+        run: yarn wrangler d1 time-travel info logosophe --config apps/worker/wrangler.jsonc
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+      - name: Apply test browser session schema
+        run: yarn wrangler d1 execute logosophe --remote --config apps/worker/wrangler.jsonc --file packages/database/migrations/0040_test_browser_sessions.sql
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
       - name: Deploy Worker
         run: |
           echo "Setting up environment variables..."
