@@ -1,5 +1,6 @@
 'use client';
 
+import {ValidSessionSummary,LastLoggedActivity} from './UserSessionSummary';
 import { useState, useEffect } from 'react';
 import { 
   Box, 
@@ -33,6 +34,12 @@ interface UserInfo {
   roles: string[];
   hasActiveSession: boolean;
   lastLogin: string | null;
+  webSessionCount: number;
+  mobileSessionCount: number;
+  sessionCount: number;
+  lastActivity: string | null;
+  lastActivityType: string | null;
+  hasRecentActivity: boolean;
   sessionDuration?: number;
   isBlocked: boolean;
   emailVerified: string | null;
@@ -58,7 +65,7 @@ interface Filters {
   role: string;
   subscriberStatus: 'all' | 'subscribers' | 'non-subscribers';
   signedInStatus: 'all' | 'signed-in' | 'never-signed-in';
-  sortBy: 'email' | 'name' | 'lastLogin' | 'provider';
+  sortBy: 'email' | 'name' | 'lastLogin' | 'lastActivity' | 'sessionCount' | 'provider';
   sortOrder: 'asc' | 'desc';
 }
 
@@ -81,6 +88,7 @@ export default function UserManagement({canDeleteAccounts=false}:{canDeleteAccou
     sortBy: 'email',
     sortOrder: 'asc'
   });
+  const [lastRefreshed, setLastRefreshed] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isActionLoading, setIsActionLoading] = useState<string | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<{
@@ -112,7 +120,7 @@ export default function UserManagement({canDeleteAccounts=false}:{canDeleteAccou
         sortOrder: filters.sortOrder
       });
 
-      const response = await fetch(`/api/user-management?${params}`);
+      const response = await fetch(`/api/user-management?${params}`, {cache: 'no-store'});
       
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({})) as { error?: string };
@@ -121,6 +129,7 @@ export default function UserManagement({canDeleteAccounts=false}:{canDeleteAccou
 
       const data: UserManagementResponse = await response.json();
       setUsers(data.users);
+      setLastRefreshed(new Date().toLocaleTimeString());
       setPagination(data.pagination);
       
       // Show a gentle message if no users found
@@ -158,7 +167,7 @@ export default function UserManagement({canDeleteAccounts=false}:{canDeleteAccou
     setPagination(prev => ({ ...prev, page: 1 })); // Reset to first page when filters change
   };
 
-  const handleSort = (column: 'email' | 'name' | 'lastLogin' | 'provider') => {
+  const handleSort = (column: 'email' | 'name' | 'lastLogin' | 'lastActivity' | 'sessionCount' | 'provider') => {
     setFilters(prev => ({
       ...prev,
       sortBy: column,
@@ -230,7 +239,7 @@ export default function UserManagement({canDeleteAccounts=false}:{canDeleteAccou
     setConfirmDialog({ isOpen: true, action, user });
   };
 
-  const getSortIcon = (column: 'email' | 'name' | 'lastLogin' | 'provider') => {
+  const getSortIcon = (column: 'email' | 'name' | 'lastLogin' | 'lastActivity' | 'sessionCount' | 'provider') => {
     if (filters.sortBy !== column) return null;
     return filters.sortOrder === 'asc' ? <ChevronUp size={16} /> : <ChevronDown size={16} />;
   };
@@ -241,15 +250,9 @@ export default function UserManagement({canDeleteAccounts=false}:{canDeleteAccou
     return date.toLocaleString();
   };
 
-  const getStatusBadge = (user: UserInfo) => {
-    if (user.isBlocked) {
-      return <Badge color="red">Blocked</Badge>;
-    }
-    if (user.hasActiveSession) {
-      return <Badge color="green">Active</Badge>;
-    }
-    return <Badge color="gray">Inactive</Badge>;
-  };
+  const getStatusBadge = (user: UserInfo) => user.isBlocked
+    ? <Badge color="red">Blocked</Badge>
+    : <Badge color="gray">Unblocked</Badge>;
 
   const getSubscriberStatus = (user: UserInfo) => {
     return user.isSubscriber ? (
@@ -265,40 +268,23 @@ export default function UserManagement({canDeleteAccounts=false}:{canDeleteAccou
     );
   };
 
-  const getSignedInStatus = (user: UserInfo) => {
-    if (user.hasActiveSession) {
-      return (
-        <Flex align="center" gap="2">
-          <Box style={{ color: 'var(--green-9)' }}>✅</Box>
-          <Text size="2" weight="bold" color="green">Currently Signed In</Text>
-        </Flex>
-      );
-    } else if (user.hasSignedIn) {
-      return (
-        <Flex align="center" gap="2">
-          <Box style={{ color: 'var(--blue-9)' }}>📝</Box>
-          <Text size="2" color="blue">Previously Signed In</Text>
-        </Flex>
-      );
-    } else {
-      return (
-        <Flex align="center" gap="2">
-          <Box style={{ color: 'var(--orange-9)' }}>⚠️</Box>
-          <Text size="2" color="orange">Never Signed In</Text>
-        </Flex>
-      );
-    }
-  };
 
   return (
     <Box>
-      <Heading size="6" mb="4">User Management</Heading>
+      <Flex align="center" justify="between" gap="3" mb="3" wrap="wrap">
+        <Heading size="6">User Management</Heading>
+        <Button variant="soft" onClick={() => void fetchUsers()} disabled={isLoading}>Refresh</Button>
+      </Flex>
+      <Text as="p" size="2" color="gray" mb="2">
+        Valid sessions are unexpired sign-ins, not proof that someone is online. Last activity is the latest available system log, including sign-out; unlogged activity is not shown.
+      </Text>
+      {lastRefreshed && <Text as="p" size="1" color="gray" mb="4">Last refreshed: {lastRefreshed}</Text>}
       
       {/* Filters */}
       <Card mb="4">
         <Box p="4">
           <Heading size="4" mb="3">Filters</Heading>
-                      <Grid columns="4" gap="4">
+                      <Grid columns={{initial:"1",sm:"2",lg:"4"}} gap="4">
               <TextField.Root>
                 <TextField.Input
                   placeholder="Search by email or name..."
@@ -314,8 +300,8 @@ export default function UserManagement({canDeleteAccounts=false}:{canDeleteAccou
                 <Select.Trigger placeholder="Status" />
                 <Select.Content>
                   <Select.Item value="all">All Status</Select.Item>
-                  <Select.Item value="active">Active</Select.Item>
-                  <Select.Item value="inactive">Inactive</Select.Item>
+                  <Select.Item value="active">Has valid sessions</Select.Item>
+                  <Select.Item value="inactive">No valid sessions</Select.Item>
                   <Select.Item value="blocked">Blocked</Select.Item>
                 </Select.Content>
               </Select.Root>
@@ -336,10 +322,10 @@ export default function UserManagement({canDeleteAccounts=false}:{canDeleteAccou
                 value={filters.signedInStatus} 
                 onValueChange={(value) => handleFilterChange('signedInStatus', value)}
               >
-                <Select.Trigger placeholder="Signed In Status" />
+                <Select.Trigger placeholder="Sign-in History" />
                 <Select.Content>
                   <Select.Item value="all">All Users</Select.Item>
-                  <Select.Item value="signed-in">Signed In</Select.Item>
+                  <Select.Item value="signed-in">Ever signed in</Select.Item>
                   <Select.Item value="never-signed-in">Never Signed In</Select.Item>
                 </Select.Content>
               </Select.Root>
@@ -366,6 +352,7 @@ export default function UserManagement({canDeleteAccounts=false}:{canDeleteAccou
             </Flex>
           ) : (
             <>
+              <div role="region" aria-label="User list" tabIndex={0} style={{overflowX:"auto"}}>
               <Table.Root>
                 <Table.Header>
                   <Table.Row>
@@ -397,10 +384,19 @@ export default function UserManagement({canDeleteAccounts=false}:{canDeleteAccou
                       </Button>
                     </Table.ColumnHeaderCell>
                                          <Table.ColumnHeaderCell>Subscriber</Table.ColumnHeaderCell>
-                     <Table.ColumnHeaderCell>Signed In</Table.ColumnHeaderCell>
+                     <Table.ColumnHeaderCell>
+                       <Button variant="ghost" onClick={() => handleSort('sessionCount')} style={{display:'flex',alignItems:'center',gap:'4px'}}>
+                         Valid sessions {getSortIcon('sessionCount')}
+                       </Button>
+                     </Table.ColumnHeaderCell>
+                     <Table.ColumnHeaderCell>
+                       <Button variant="ghost" onClick={() => handleSort('lastActivity')} style={{display:'flex',alignItems:'center',gap:'4px'}}>
+                         Last activity {getSortIcon('lastActivity')}
+                       </Button>
+                     </Table.ColumnHeaderCell>
                      <Table.ColumnHeaderCell>Tenants</Table.ColumnHeaderCell>
                      <Table.ColumnHeaderCell>Roles</Table.ColumnHeaderCell>
-                     <Table.ColumnHeaderCell>Status</Table.ColumnHeaderCell>
+                     <Table.ColumnHeaderCell>Account status</Table.ColumnHeaderCell>
                     <Table.ColumnHeaderCell>
                       <Button 
                         variant="ghost" 
@@ -430,8 +426,9 @@ export default function UserManagement({canDeleteAccounts=false}:{canDeleteAccou
                          {getSubscriberStatus(user)}
                        </Table.Cell>
                        <Table.Cell>
-                         {getSignedInStatus(user)}
+                         <ValidSessionSummary user={user} includeMobile={false} />
                        </Table.Cell>
+                       <Table.Cell><LastLoggedActivity user={user} /></Table.Cell>
                        <Table.Cell>
                          <Flex direction="column" gap="1">
                            {user.tenants.map((tenant, index) => (
@@ -509,6 +506,7 @@ export default function UserManagement({canDeleteAccounts=false}:{canDeleteAccou
                   ))}
                 </Table.Body>
               </Table.Root>
+              </div>
 
               {/* Pagination */}
               {pagination.totalPages > 1 && (
