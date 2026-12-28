@@ -1,3 +1,4 @@
+import {administeredTenantIds} from '@/lib/tenant-administration';
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/auth';
 import { getCloudflareContext } from '@opennextjs/cloudflare';
@@ -58,9 +59,8 @@ export async function GET(request: NextRequest) {
 
     // Check if user is system admin or tenant admin
     const isAdmin = await isSystemAdmin(session.user.email, db);
-    const credential = !isAdmin ? await db.prepare('SELECT Role FROM Credentials WHERE Email=?')
-      .bind(session.user.email).first<{Role:string}>() : null;
-    const isTenantAdmin = credential?.Role === 'tenant';
+    const managedTenantIds=isAdmin?[]:await administeredTenantIds(db,session.user.email);
+    const isTenantAdmin=managedTenantIds.length>0;
 
     if (!isAdmin && !isTenantAdmin) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
@@ -155,11 +155,7 @@ export async function GET(request: NextRequest) {
     // Add tenant filter for tenant admins
     if (isTenantAdmin) {
       // Get tenants that this tenant admin manages
-      const userTenants = await db.prepare(`
-        SELECT TenantId FROM TenantUsers WHERE Email = ?
-      `).bind(session.user.email).all() as { results: Array<{ TenantId: string }> };
-      
-      const tenantIds = userTenants.results.map(t => t.TenantId);
+      const tenantIds=managedTenantIds;
       activityTenantIds = tenantIds;
       if (tenantIds.length > 0) {
         whereConditions.push(`(combined_users.TenantId IN (${tenantIds.map(() => '?').join(',')}))`);

@@ -1,3 +1,4 @@
+import {tenantContentIds} from './tenant-content-access';
 import { getCloudflareContext } from '@opennextjs/cloudflare';
 import { isSystemAdmin, isTenantAdminFor, hasPermission, type ResourceType } from './access';
 import { NormalizedLogging } from './normalized-logging';
@@ -19,27 +20,8 @@ export async function isWorkflowEnabled(): Promise<boolean> {
 /**
  * Get user's accessible tenants for workflow access
  */
-export async function getUserWorkflowTenants(userEmail: string): Promise<string[]> {
-  const { env } = await getCloudflareContext({async: true});
-  const db = env.DB;
-  
-  // System admins have access to all tenants
-  if (await isSystemAdmin(userEmail, db)) {
-    const tenants = await db.prepare(`
-      SELECT Id FROM Tenants
-    `).all() as { results: { Id: string }[] };
-    return tenants.results?.map(t => t.Id) || [];
-  }
-
-  // Get tenants where user is a member
-  const tenants = await db.prepare(`
-    SELECT DISTINCT t.Id
-    FROM Tenants t
-    JOIN TenantUsers tu ON t.Id = tu.TenantId
-    WHERE tu.Email = ?
-  `).bind(userEmail).all() as { results: { Id: string }[] };
-
-  return tenants.results?.map(t => t.Id) || [];
+export async function getUserWorkflowTenants(userEmail:string):Promise<string[]>{
+ return tenantContentIds((await getCloudflareContext({async:true})).env.DB,userEmail);
 }
 
 /**
@@ -51,6 +33,7 @@ export async function canCreateWorkflow(
 ): Promise<{ allowed: boolean; error?: string }> {
   const { env } = await getCloudflareContext({async: true});
   const db = env.DB;
+  if(!(await tenantContentIds(db,userEmail)).includes(tenantId))return {allowed:false,error:'Access denied to tenant'};
   
   // Check if workflow system is enabled
   const workflowEnabled = await isWorkflowEnabled();
@@ -87,6 +70,7 @@ export async function canParticipateInWorkflow(
 ): Promise<{ allowed: boolean; error?: string }> {
   const { env } = await getCloudflareContext({async: true});
   const db = env.DB;
+  if(!(await tenantContentIds(db,userEmail)).includes(tenantId))return {allowed:false,error:'Access denied to tenant'};
   
   // Check if workflow system is enabled
   const workflowEnabled = await isWorkflowEnabled();
@@ -133,6 +117,7 @@ export async function canSendWorkflowMessage(
 ): Promise<{ allowed: boolean; error?: string }> {
   const { env } = await getCloudflareContext({async: true});
   const db = env.DB;
+  if(!(await tenantContentIds(db,userEmail)).includes(tenantId))return {allowed:false,error:'Access denied to tenant'};
   
   // Check if workflow system is enabled
   const workflowEnabled = await isWorkflowEnabled();

@@ -1,3 +1,7 @@
+import {assertWorkflowMedia} from '@/lib/workflow-media';
+import {tenantContentIds} from '@/lib/tenant-content-access';
+import {isTenantAdminFor} from '@/lib/access';
+import {dashboardWriteOrigin} from '@/lib/tenant-dashboard-api';
 import { NextRequest, NextResponse } from 'next/server';
 import { checkAccess } from '@/lib/access-control';
 import { getCloudflareContext } from '@opennextjs/cloudflare';
@@ -22,7 +26,8 @@ export async function POST(request: NextRequest) {
       participants: string[];
     };
     
-    const { tenantId, initiatorEmail, mediaFileId, workflowType, participants } = body;
+    const { tenantId, mediaFileId, workflowType, participants } = body;
+    const initiatorEmail=access.email;
     
     if (!tenantId) {
       return NextResponse.json({ error: 'Tenant ID is required' }, { status: 400 });
@@ -31,6 +36,10 @@ export async function POST(request: NextRequest) {
     // Get database context
     const { env } = await getCloudflareContext({async: true});
     const db = env.DB;
+    const enabled=await db.prepare("SELECT Value FROM SystemSettings WHERE Key='workflow_enabled'").first<{Value:string}>();
+    if(enabled?.Value!=='true')return NextResponse.json({error:'Workflow system is disabled'},{status:409});
+    if(!await dashboardWriteOrigin(request))return NextResponse.json({error:'Same-origin request required'},{status:403});
+    if(!(await tenantContentIds(db,access.email)).includes(tenantId))return NextResponse.json({error:'Access denied to tenant'},{status:403});
 
     // Check if user is system admin (Credentials table with admin role)
     const isAdmin = await isSystemAdmin(access.email, db);
@@ -40,9 +49,7 @@ export async function POST(request: NextRequest) {
       // Continue with workflow creation
     } else {
       // Check if user is a tenant admin (Credentials table with tenant role)
-      const tenantAdminCheck = await db.prepare(`
-        SELECT 1 FROM Credentials WHERE Email = ? AND Role = 'tenant'
-      `).bind(access.email).first();
+      const tenantAdminCheck=await isTenantAdminFor(access.email,tenantId,db);
 
       if (tenantAdminCheck) {
         // Tenant admins have full access within their assigned tenants
@@ -92,6 +99,9 @@ export async function POST(request: NextRequest) {
         { status: 404 }
       );
     }
+
+    if(!Number.isSafeInteger(mediaFileId)||mediaFileId<1)return NextResponse.json({error:'Invalid media'},{status:400});
+    try{await assertWorkflowMedia(db,access.email,tenantId,mediaFileId,isAdmin||await isTenantAdminFor(access.email,tenantId,db));}catch{return NextResponse.json({error:'Media access denied'},{status:403});}
 
     // Create the workflow
     const workflowTitle = `Workflow for ${workflowType} review`;

@@ -1,15 +1,16 @@
+import {dashboardResponse,dashboardJson,tenantDashboardApi,tenantFilter,DashboardError} from '@/lib/tenant-dashboard-api';
+import { TENANT_ASSIGNABLE_ROLE_VALUES } from '@/lib/roles';
 import { NextResponse } from 'next/server';
-import { checkAccess } from "@/lib/access-control";
 import { auth } from '@/auth';
 import { isSystemAdmin, isTenantAdminFor } from '@/lib/access';
 import { getDB } from '@/lib/request-context';
-import { v4 as uuid } from 'uuid';
-import { NormalizedLogging, extractRequestContext } from '@/lib/normalized-logging';
 
 
 interface TenantUserRequest {
-  Email: string;
-  RoleId: string;
+  Email?: string;
+  email?: string;
+  RoleId?: string;
+  roleId?: string;
 }
 
 type Params = Promise<{ id: string }>
@@ -20,43 +21,21 @@ export async function GET(
   { params }: { params: Params }
 ) {
   try {
-    const access = await checkAccess({
-      requireAuth: true,
-      allowedRoles: ['admin', 'tenant']
-    });
-
-    if (!access.hasAccess) {
-      return NextResponse.json({ 
-        error: "Unauthorized",
-        message: "You do not have permission to view tenant users. Only system administrators and tenant administrators can access this resource."
-      }, { status: 403 });
-    }
-
-    const db = await getDB();
     const { id } = await params;
 
-    // Tenant admins may only list members of tenants they administer (system admins: any)
-    if (!access.email || !(await isTenantAdminFor(access.email, id))) {
-      return NextResponse.json({
-        error: "Forbidden",
-        message: "You do not administer this tenant."
-      }, { status: 403 });
-    }
+    const session=await auth();
+    if (!session?.user?.email) return NextResponse.json({error:'Unauthorized'},{status:401});
+    const db=await getDB();
+    if (!await isTenantAdminFor(session.user.email,id,db)) return NextResponse.json({error:'Forbidden'},{status:403});
 
     const result = await db.prepare(`
-      WITH member_roles AS (
-        SELECT TenantId,Email,RoleId FROM TenantUsers
-        UNION SELECT TenantId,Email,RoleId FROM UserRoles
-      )
-      SELECT tu.Email,COALESCE(s.Name,u.name,tu.Email) AS UserName,
-        mr.RoleId,COALESCE(r.Name,mr.RoleId) AS RoleName
-      FROM TenantUsers tu
-      LEFT JOIN Subscribers s ON s.Email=tu.Email
-      LEFT JOIN "user" u ON u.email=tu.Email
-      JOIN member_roles mr ON mr.Email=tu.Email AND mr.TenantId=tu.TenantId
-      LEFT JOIN Roles r ON r.Id=mr.RoleId
-      WHERE tu.TenantId=? ORDER BY UserName
-    `).bind(id).all();
+      WITH assignments AS (
+        SELECT tu.Email,tu.RoleId FROM TenantUsers tu WHERE tu.TenantId=?
+        UNION SELECT ur.Email,ur.RoleId FROM UserRoles ur JOIN TenantUsers tu ON tu.TenantId=ur.TenantId AND tu.Email=ur.Email WHERE ur.TenantId=?
+      ) SELECT a.Email,tu.RoleId AS BaseRoleId,COALESCE(s.Name,u.name,a.Email) AS UserName,a.RoleId,r.Name AS RoleName
+      FROM assignments a JOIN TenantUsers tu ON tu.Email=a.Email AND tu.TenantId=? LEFT JOIN Subscribers s ON s.Email=a.Email LEFT JOIN "user" u ON u.email=a.Email JOIN Roles r ON r.Id=a.RoleId
+      ORDER BY UserName,a.Email
+    `).bind(id,id,id).all();
 
     return NextResponse.json({ results: result.results });
   } catch (error) {
@@ -69,175 +48,29 @@ export async function GET(
 }
 
 // POST /api/tenant/[id]/users - Add user to tenant
-export async function POST(
-  request: Request,
-  { params }: { params: Params }
-) {
-  try {
-    const session = await auth();
-    if (!session?.user?.email) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const { id } = await params;
-    const { Email, RoleId } = await request.json() as TenantUserRequest;
-
-    if (!Email || !RoleId) {
-      return NextResponse.json({ 
-        error: "Bad Request",
-        message: "Email and RoleId are required."
-      }, { status: 400 });
-    }
-
-    const db = await getDB();
-    const normalizedLogging = new NormalizedLogging(db);
-
-    // Check if user is a system admin
-    const isAdmin = await isSystemAdmin(session.user.email, db);
-
-    // Only system admins and admins of this tenant may add members or roles
-    // (membership alone is not enough: members could otherwise grant themselves roles)
-    if (!isAdmin && !(await isTenantAdminFor(session.user.email, id))) {
-      return NextResponse.json({ 
-        error: "Forbidden",
-        message: "You do not administer this tenant."
-      }, { status: 403 });
-    }
-
-    // Check if the target user is a credentials user
-    const isCredentialsUser = await db.prepare(`
-      SELECT 1 FROM Credentials WHERE Email = ?
-    `).bind(Email).first();
-
-    // First ensure user exists in TenantUsers with appropriate role
-    const existingTenantUser = await db.prepare(`
-      SELECT 1 FROM TenantUsers 
-      WHERE TenantId = ? AND Email = ?
-    `).bind(id, Email).first();
-
-    if (!existingTenantUser) {
-      // Add user to TenantUsers with 'user' role
-      const result = await db.prepare(`
-        INSERT INTO TenantUsers (TenantId, Email, RoleId)
-        VALUES (?, ?, ?)
-      `).bind(id, Email, 'user').run();
-
-      if (!result.success) {
-        return NextResponse.json({ 
-          error: "Database Error",
-          message: "Failed to add user to tenant."
-        }, { status: 500 });
-      }
-
-      // Add 'user' role to UserRoles
-      const userRoleResult = await db.prepare(`
-        INSERT INTO UserRoles (TenantId, Email, RoleId)
-        VALUES (?, ?, ?)
-      `).bind(id, Email, 'user').run();
-
-      if (!userRoleResult.success) {
-        return NextResponse.json({ 
-          error: "Database Error",
-          message: "Failed to add user role."
-        }, { status: 500 });
-      }
-
-      // Log first-time tenant user addition
-      const { ipAddress, userAgent } = extractRequestContext(request);
-      await normalizedLogging.logUserManagement({
-        userEmail: session.user.email,
-        tenantId: id,
-        activityType: 'tenant_add_user',
-        accessType: 'write',
-        targetId: Email,
-        targetName: Email,
-        ipAddress,
-        userAgent,
-        metadata: { action: 'add_user_to_tenant' }
-      });
-
-      // Verify the user was added successfully
-      const verifyUser = await db.prepare(`
-        SELECT 1 FROM TenantUsers 
-        WHERE TenantId = ? AND Email = ?
-      `).bind(id, Email).first();
-
-      if (!verifyUser) {
-        return NextResponse.json({ 
-          error: "Database Error",
-          message: "Failed to verify user was added to tenant."
-        }, { status: 500 });
-      }
-    }
-
-    // Verify role exists
-    const roleExists = await db.prepare(`
-      SELECT 1 FROM Roles WHERE Id = ?
-    `).bind(RoleId).first();
-
-    if (!roleExists) {
-      return NextResponse.json({ 
-        error: "Bad Request",
-        message: "Invalid role ID."
-      }, { status: 400 });
-    }
-
-    // Add user role to UserRoles if it doesn't already exist
-    const existingRole = await db.prepare(`
-      SELECT 1 FROM UserRoles 
-      WHERE TenantId = ? AND Email = ? AND RoleId = ?
-    `).bind(id, Email, RoleId).first();
-
-    if (existingRole) {
-      return NextResponse.json({ 
-        error: "Bad Request",
-        message: "User already has this role in this tenant."
-      }, { status: 400 });
-    }
-
-    // Add the role
-    const roleResult = await db.prepare(`
-      INSERT INTO UserRoles (TenantId, Email, RoleId)
-      VALUES (?, ?, ?)
-    `).bind(id, Email, RoleId).run();
-
-    if (!roleResult.success) {
-      return NextResponse.json({ 
-        error: "Database Error",
-        message: "Failed to add role to user."
-      }, { status: 500 });
-    }
-
-    // Get role name for activity logging
-    const roleNameResult = await db.prepare(`
-      SELECT Name FROM Roles WHERE Id = ?
-    `).bind(RoleId).first();
-    
-    const roleName = (roleNameResult?.Name as string) || 'unknown';
-
-    // Log role addition
-    const { ipAddress, userAgent } = extractRequestContext(request);
-    await normalizedLogging.logUserManagement({
-      userEmail: session.user.email,
-      tenantId: id,
-      activityType: 'add_role',
-      accessType: 'write',
-      targetId: Email,
-      targetName: `${Email}_${roleName.toLowerCase().replace(/\s+/g, '_')}`,
-      ipAddress,
-      userAgent,
-      metadata: { role: roleName }
-    });
-
-    return NextResponse.json({
-      success: true,
-      message: "User added to tenant successfully"
-    });
-  } catch (error) {
-    console.error('Error adding user to tenant:', error);
-    return NextResponse.json({ 
-      error: "Internal server error",
-      message: "An unexpected error occurred while adding the user to the tenant."
-    }, { status: 500 });
+export async function POST(request:Request,{params}:{params:Params}){return dashboardResponse(async()=>{
+  const {db,email,scope}=await tenantDashboardApi(request),{id}=await params;
+  tenantFilter(scope,[id]);
+  const body=await request.json().catch(()=>null) as TenantUserRequest|null;
+  const Email=String(body?.Email??body?.email??'').trim(),RoleId=String(body?.RoleId??body?.roleId??'').trim();
+  if(!Email||!RoleId)throw new DashboardError(400,'Email and RoleId are required');
+  if(scope.kind!=='system'&&!TENANT_ASSIGNABLE_ROLE_VALUES.includes(RoleId))throw new DashboardError(403,'Forbidden');
+  const tenant=await db.prepare('SELECT 1 FROM Tenants WHERE Id=?').bind(id).first();
+  const role=await db.prepare('SELECT 1 FROM Roles WHERE Id=?').bind(RoleId).first();
+  const account=await db.prepare('SELECT Email FROM Credentials WHERE Email=? UNION SELECT Email FROM Subscribers WHERE Email=? UNION SELECT email AS Email FROM "user" WHERE email=?').bind(Email,Email,Email).first();
+  if(!tenant||!role||!account)throw new DashboardError(400,'A valid tenant, existing account and role are required');
+  if(scope.kind!=='system'){
+    const visible=[...new Set(['default',...scope.tenantIds])];
+    const eligible=await db.prepare(`SELECT 1 FROM Subscribers s WHERE s.Email=? AND s.Active=1 AND s.EmailVerified IS NOT NULL AND COALESCE(s.Banned,0)=0
+      AND NOT EXISTS(SELECT 1 FROM "user" u WHERE u.email=s.Email AND COALESCE(u.banned,0)<>0)
+      AND EXISTS(SELECT 1 FROM TenantUsers tu WHERE tu.Email=s.Email AND tu.TenantId IN (${visible.map(()=>'?').join(',')}))`).bind(Email,...visible).first();
+    if(!eligible)throw new DashboardError(403,'Choose a subscriber from the default tenant or a tenant you administer');
   }
-} 
+
+  await db.batch([
+    db.prepare("INSERT INTO TenantUsers(TenantId,Email,RoleId) VALUES(?,?,'user') ON CONFLICT DO NOTHING").bind(id,Email),
+    db.prepare('INSERT INTO UserRoles(TenantId,Email,RoleId) VALUES(?,?,?) ON CONFLICT DO NOTHING').bind(id,Email,RoleId),
+    db.prepare('INSERT INTO SystemLogs(LogType,UserEmail,TenantId,ActivityType,AccessType,TargetId,Metadata) VALUES(?,?,?,?,?,?,?)').bind('user_management',email,id,'tenant_role_added','write',Email,JSON.stringify({roleId:RoleId})),
+  ]);
+  return dashboardJson({success:true,message:'User added to tenant successfully'});
+});}

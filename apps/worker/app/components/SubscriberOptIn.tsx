@@ -19,7 +19,7 @@ export default function SubscriberOptIn({ email, onSubscriptionSuccess }: Subscr
   const [verificationSent, setVerificationSent] = useState(false);
   const [provider, setProvider] = useState<string>('');
   const { showToast } = useToast();
-  const { t } = useTranslation('translations');
+  const { t, i18n } = useTranslation('translations');
 
   useEffect(() => {
     const fetchProvider = async () => {
@@ -81,6 +81,7 @@ export default function SubscriberOptIn({ email, onSubscriptionSuccess }: Subscr
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          'Content-Language': i18n.language.split('-')[0],
         },
         body: JSON.stringify({
           op: 'insert',
@@ -99,6 +100,7 @@ export default function SubscriberOptIn({ email, onSubscriptionSuccess }: Subscr
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          'Content-Language': i18n.language.split('-')[0],
         },
         body: JSON.stringify({
           email,

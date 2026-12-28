@@ -48,5 +48,12 @@ jobs:
         working-directory: apps/worker
         run: node scripts/test-log-retention.mjs
 
+      - name: Tenant, Workflow and email safeguards
+        working-directory: apps/worker
+        run: |
+          node scripts/test-tenant-workflow-access.mjs
+          node scripts/test-subscription-safety.mjs
+          node scripts/test-d1-query-result.mjs
+
       - name: Build
         run: yarn build

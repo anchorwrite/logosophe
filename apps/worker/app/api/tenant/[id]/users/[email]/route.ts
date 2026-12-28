@@ -1,3 +1,4 @@
+import {dashboardResponse,dashboardJson,tenantDashboardApi,tenantFilter,DashboardError} from '@/lib/tenant-dashboard-api';
 import { NextResponse } from 'next/server';
 import { checkAccess } from "@/lib/access-control";
 import { auth } from '@/auth';
@@ -12,140 +13,24 @@ interface UpdateRoleRequest {
 type Params = Promise<{ id: string; email: string }>
 
 // PUT /api/tenant/[id]/users/[email] - Update user role
-export async function PUT(
-  request: Request,
-  { params }: { params: Params }
-) {
-  try {
-    const session = await auth();
-    if (!session?.user?.email) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const db = await getDB();
-    const { id, email } = await params;
-
-    // Only admins can update user roles
-    if (!await isSystemAdmin(session.user.email, db)) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const body = await request.json() as UpdateRoleRequest;
-    const { RoleId } = body;
-
-    if (!RoleId) {
-      return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
-    }
-
-    // Get role name for activity logging
-    const roleNameResult = await db.prepare(`
-      SELECT Name FROM Roles WHERE Id = ?
-    `).bind(RoleId).first();
-    
-    const roleName = (roleNameResult?.Name as string) || 'unknown';
-
-    // Update user role
-    await db.prepare(`
-      UPDATE TenantUsers 
-      SET RoleId = ?
-      WHERE TenantId = ? AND Email = ?
-    `).bind(RoleId, id, email).run();
-
-    // Log activity
-    await db.prepare(`
-      INSERT INTO SystemLogs (
-        LogType, Timestamp, UserEmail, TenantId, ActivityType,
-        TargetId, TargetName, IpAddress, UserAgent, Metadata
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).bind(
-      'ACTIVITY',
-      new Date().toISOString(),
-      session.user.email,
-      id,
-      'UPDATE_ROLE',
-      email,
-      `${email}_${roleName.toLowerCase().replace(/\s+/g, '_')}`,
-      request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || null,
-      request.headers.get('user-agent') || null,
-      JSON.stringify({ role: roleName })
-    ).run();
-
-    return NextResponse.json({
-      success: true,
-      message: "User role updated successfully"
-    });
-  } catch (error) {
-    console.error('Error updating user role:', error);
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
-  }
-}
+export async function PUT(request:Request,{params}:{params:Params}){return dashboardResponse(async()=>{
+ const {id,email}=await params,{db,scope}=await tenantDashboardApi(request);tenantFilter(scope,[id]);
+ const body=await request.json().catch(()=>null) as {RoleId?:string}|null;
+ if(!body||typeof body.RoleId!=='string')throw new DashboardError(400,'Role required');
+ const current=await db.prepare('SELECT RoleId FROM TenantUsers WHERE TenantId=? AND Email=?').bind(id,email).first<{RoleId:string}>();
+ if(!current)throw new DashboardError(404,'Tenant member not found');
+ const roles=await db.prepare('SELECT RoleId FROM UserRoles WHERE TenantId=? AND Email=?').bind(id,email).all<{RoleId:string}>();
+ const {PUT:update}=await import('@/api/dashboard/tenant-roles/route');
+ return update(new Request(request.url,{method:'PUT',headers:request.headers,body:JSON.stringify({tenantId:id,email,baseRoleId:body.RoleId,roles:roles.results.map(r=>r.RoleId).filter(r=>!['admin','tenant'].includes(r))})}));
+});}
 
 // DELETE /api/tenant/[id]/users/[email] - Remove user from tenant
-export async function DELETE(
-  request: Request,
-  { params }: { params: Params }
-) {
-  try {
-    const session = await auth();
-    if (!session?.user?.email) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const db = await getDB();
-    const { id, email } = await params;
-
-    // Only admins can remove users
-    if (!await isSystemAdmin(session.user.email, db)) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    // Get user's current role for logging
-    const userRoleResult = await db.prepare(`
-      SELECT r.Name as RoleName
-      FROM TenantUsers tu
-      JOIN Roles r ON tu.RoleId = r.Id
-      WHERE tu.TenantId = ? AND tu.Email = ?
-    `).bind(id, email).first();
-    
-    const roleName = (userRoleResult?.RoleName as string) || 'unknown';
-
-    // Remove user from tenant
-    await db.prepare(`
-      DELETE FROM TenantUsers 
-      WHERE TenantId = ? AND Email = ?
-    `).bind(id, email).run();
-
-    // Also remove all roles from UserRoles
-    await db.prepare(`
-      DELETE FROM UserRoles 
-      WHERE TenantId = ? AND Email = ?
-    `).bind(id, email).run();
-
-    // Log activity
-    await db.prepare(`
-      INSERT INTO SystemLogs (
-        LogType, Timestamp, UserEmail, TenantId, ActivityType,
-        TargetId, TargetName, IpAddress, UserAgent, Metadata
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).bind(
-      'ACTIVITY',
-      new Date().toISOString(),
-      session.user.email,
-      id,
-      'REMOVE_USER',
-      email,
-      email,
-      request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || null,
-      request.headers.get('user-agent') || null,
-      JSON.stringify({ role: roleName })
-    ).run();
-
-    return NextResponse.json({
-      success: true,
-      message: "User removed from tenant successfully"
-    });
-  } catch (error) {
-    console.error('Error removing user from tenant:', error);
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
-  }
-} 
+export async function DELETE(request:Request,{params}:{params:Params}){return dashboardResponse(async()=>{
+ const {db,scope,email:actor}=await tenantDashboardApi(request),{id,email}=await params;tenantFilter(scope,[id]);
+ const member=await db.prepare('SELECT RoleId FROM TenantUsers WHERE TenantId=? AND Email=?').bind(id,email).first<{RoleId:string}>();
+ if(!member)throw new DashboardError(404,'Tenant member not found');
+ const administrative=await db.prepare("SELECT 1 FROM UserRoles WHERE TenantId=? AND Email=? AND RoleId IN ('admin','tenant')").bind(id,email).first();
+ if(scope.kind!=='system'&&(['admin','tenant'].includes(member.RoleId)||administrative||await db.prepare("SELECT 1 FROM Credentials WHERE Email=? AND Role IN ('admin','tenant')").bind(email).first()))throw new DashboardError(403,'Administrative memberships can only be removed by a system administrator');
+ await db.batch([db.prepare('DELETE FROM UserRoles WHERE TenantId=? AND Email=?').bind(id,email),db.prepare('DELETE FROM TenantUsers WHERE TenantId=? AND Email=?').bind(id,email),db.prepare('INSERT INTO SystemLogs(LogType,UserEmail,TenantId,ActivityType,AccessType,TargetId) VALUES(?,?,?,?,?,?)').bind('user_management',actor,id,'remove_tenant_member','delete',email)]);
+ return dashboardJson({success:true});
+});}

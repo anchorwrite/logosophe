@@ -26,7 +26,7 @@ export default async function DashboardPage() {
     { href: '/dashboard/media', label: 'Media Library', roles: ['admin', 'tenant'] },
     { href: '/dashboard/media/shares', label: 'Media Share Links', roles: ['admin', 'tenant'] },
     { href: '/dashboard/media/upload', label: 'Upload Media', roles: ['admin', 'tenant'] },
-    { href: '/dashboard/soft-deleted-files', label: 'Soft-Deleted Files', roles: ['admin', 'tenant'] },
+    { href: '/dashboard/soft-deleted-files', label: 'Soft-Deleted Files', roles: ['admin'] },
   ].sort((a, b) => a.label.localeCompare(b.label));
 
   const analyticsLinks = [
@@ -35,18 +35,18 @@ export default async function DashboardPage() {
   ].sort((a, b) => a.label.localeCompare(b.label));
 
   const accessManagementLinks = [
-    { href: '/dashboard/roles', label: 'Roles & Permissions', roles: ['admin'] },
+    { href: '/dashboard/roles', label: 'Roles & Permissions', roles: ['admin','tenant'] },
     { href: '/dashboard/test-users', label: 'Test Users', roles: ['admin'] }
   ].sort((a, b) => a.label.localeCompare(b.label));
 
   const mediatedAccessManagementLinks = [
-    { href: '/dashboard/subscriber-add', label: 'Subscriber Add', roles: ['admin', 'tenant'] },
-    { href: '/dashboard/subscriber-update', label: 'Subscriber Update', roles: ['admin', 'tenant'] },
-    { href: '/dashboard/subscriber-delete', label: 'Subscriber Delete', roles: ['admin', 'tenant'] },
+    { href: '/dashboard/subscriber-add', label: 'Subscriber Add', roles: ['admin'] },
+    { href: '/dashboard/subscriber-update', label: 'Subscriber Update', roles: ['admin'] },
+    { href: '/dashboard/subscriber-delete', label: 'Subscriber Delete', roles: ['admin'] },
     { href: '/dashboard/tenant', label: 'Tenant Management', roles: ['admin', 'tenant'] },
     { href: '/dashboard/user-management', label: 'User Management', roles: ['admin', 'tenant'] },
-    { href: '/dashboard/handle-limits', label: 'Handle Limits Management', roles: ['admin', 'tenant'] },
-    { href: '/dashboard/avatars', label: 'Preset Avatars', roles: ['admin', 'tenant'] },
+    { href: '/dashboard/handle-limits', label: 'Handle Limits Management', roles: ['admin'] },
+    { href: '/dashboard/avatars', label: 'Preset Avatars', roles: ['admin'] },
     { href: '/dashboard/admin-users', label: 'Administrative Users', roles: ['admin'] }
   ].sort((a, b) => a.label.localeCompare(b.label));
 
@@ -67,7 +67,7 @@ export default async function DashboardPage() {
 
   const filteredContentManagementLinks = filterLinks(contentManagementLinks);
   const filteredAnalyticsLinks = filterLinks(analyticsLinks);
-  const filteredAccessManagementLinks = filterLinks(accessManagementLinks);
+  const filteredAccessManagementLinks = filterLinks([...accessManagementLinks,...mediatedAccessManagementLinks]).sort((a,b)=>a.label.localeCompare(b.label));
   const filteredMediatedAccessManagementLinks = filterLinks(mediatedAccessManagementLinks);
   const filteredCollaborationLinks = filterLinks(collaborationLinks);
 
@@ -151,7 +151,7 @@ export default async function DashboardPage() {
           {filteredAccessManagementLinks.length > 0 && (
             <Card size="3" style={{ width: '100%', maxWidth: '64rem' }}>
               <Box p="4" style={{ textAlign: 'center' }}>
-                <Heading size="5">Access Management (Direct)</Heading>
+                <Heading size="5">Access Management</Heading>
               </Box>
               <Box p="4">
                 <Grid columns="3" gap="4">
@@ -177,34 +177,7 @@ export default async function DashboardPage() {
             </Card>
           )}
 
-          {filteredMediatedAccessManagementLinks.length > 0 && (
-            <Card size="3" style={{ width: '100%', maxWidth: '64rem' }}>
-              <Box p="4" style={{ textAlign: 'center' }}>
-                <Heading size="5">Access Management (Mediated)</Heading>
-              </Box>
-              <Box p="4">
-                <Grid columns="3" gap="4">
-                  {filteredMediatedAccessManagementLinks.map((link) => (
-                    <Link 
-                      key={link.href}
-                      href={link.href}
-                      style={{
-                        color: 'var(--blue-11)',
-                        textDecoration: 'underline',
-                        fontSize: '1.125rem',
-                        padding: '0.5rem',
-                        borderRadius: '0.375rem',
-                        transition: 'background-color 0.2s',
-                      }}
-                      className="hover:bg-gray-3"
-                    >
-                      {link.label}
-                    </Link>
-                  ))}
-                </Grid>
-              </Box>
-            </Card>
-          )}
+
 
           {filteredCollaborationLinks.length > 0 && (
             <Card size="3" style={{ width: '100%', maxWidth: '64rem' }}>

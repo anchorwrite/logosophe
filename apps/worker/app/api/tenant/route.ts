@@ -1,3 +1,4 @@
+import {dashboardResponse,dashboardJson,tenantDashboardApi,tenantFilter} from '@/lib/tenant-dashboard-api';
 import { NextRequest, NextResponse } from 'next/server';
 import { getCloudflareContext } from '@opennextjs/cloudflare';
 import { checkAccess } from '@/lib/access-control';
@@ -14,48 +15,11 @@ interface TenantCreateRequest {
   description?: string;
 }
 
-export async function GET(request: NextRequest) {
-  try {
-    const access = await checkAccess({
-      requireAuth: true,
-      allowedRoles: ['admin', 'tenant']
-    });
-
-    if (!access.hasAccess) {
-      return new Response('Unauthorized', { status: 401 });
-    }
-
-    const { env } = await getCloudflareContext({async: true});
-    const db = env.DB;
-
-    // Check if user is a system admin
-    const isAdmin = access.email ? await isSystemAdmin(access.email, db) : false;
-
-    let result;
-    if (isAdmin) {
-      // System admins see all tenants
-      result = await db.prepare(`
-        SELECT Id, Name, Description, CreatedAt, UpdatedAt
-        FROM Tenants
-        ORDER BY Name ASC
-      `).all();
-    } else {
-      // Tenant users see only their assigned tenants
-      result = await db.prepare(`
-        SELECT t.Id, t.Name, t.Description, t.CreatedAt, t.UpdatedAt
-        FROM Tenants t
-        JOIN TenantUsers tu ON t.Id = tu.TenantId
-        WHERE tu.Email = ?
-        ORDER BY t.Name ASC
-      `).bind(access.email).all();
-    }
-
-    return Response.json({ results: result.results });
-  } catch (error) {
-    console.error('Error fetching tenants:', error);
-    return new Response('Internal server error', { status: 500 });
-  }
-}
+export async function GET(request:Request){return dashboardResponse(async()=>{
+ const {db,scope}=await tenantDashboardApi(request),filter=tenantFilter(scope,[],'t.Id');
+ const result=await db.prepare(`SELECT t.* FROM Tenants t WHERE ${filter.sql} ORDER BY t.Name`).bind(...filter.values).all();
+ return dashboardJson({results:result.results});
+});}
 
 export async function POST(request: NextRequest) {
   const session = await auth();
