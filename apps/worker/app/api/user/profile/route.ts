@@ -112,10 +112,7 @@ export async function PUT(request: Request) {
       ipAddress,
       userAgent,
       metadata: {
-        oldEmail: currentUser.email,
-        newEmail: data.email,
-        oldName: currentUser.name,
-        newName: data.name
+        fields: ['name','email']
       }
     });
 

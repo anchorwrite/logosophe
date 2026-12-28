@@ -1,3 +1,4 @@
+import {recordAudit} from '@/lib/audit-log';
 import { NextRequest, NextResponse } from 'next/server';
 import { checkAccess } from '@/lib/access-control';
 import { isSystemAdmin } from '@/lib/access';
@@ -118,6 +119,7 @@ export async function POST(request: NextRequest) {
         });
 
         if (workerResponse.ok) {
+          await recordAudit(db,{actor:access.email,tenant:workflow.TenantId,category:'workflow_operations',action:`workflow_bulk_${action}`,target:workflow.Id});
           results.processedCount++;
         } else {
           results.failedCount++;

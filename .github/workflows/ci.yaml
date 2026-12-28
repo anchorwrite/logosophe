@@ -36,5 +36,9 @@ jobs:
       - name: Subscriber and role regression checks
         run: yarn workspace worker test:unit
 
+      - name: Action audit regression checks
+        working-directory: apps/worker
+        run: node scripts/test-action-audit.mjs
+
       - name: Build
         run: yarn build

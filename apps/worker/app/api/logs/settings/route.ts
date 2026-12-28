@@ -1,3 +1,4 @@
+import {auditStatement} from '@/lib/audit-log';
 import { NextRequest, NextResponse } from 'next/server';
 import { getDB } from '@/lib/request-context';
 import { isSystemAdmin } from '@/lib/access';
@@ -98,10 +99,9 @@ export async function PUT(request: NextRequest) {
             `).bind('log_archive_cron_schedule', log_archive_cron_schedule, session.user.email));
         }
 
-        // Execute all updates
-        for (const update of updates) {
-            await update.run();
-        }
+        // Settings and audit commit together; field names only, no untrusted payload.
+        const fields=['log_retention_days','log_archive_enabled','log_hard_delete_delay','log_archive_cron_schedule'].filter(k=>body[k as keyof typeof body]!==undefined);
+        if(updates.length) await db.batch([...updates,auditStatement(db,{actor:session.user.email,action:'audit_retention_updated',target:'log_settings',details:{fields}})]);
 
         return NextResponse.json({ success: true });
     } catch (error) {

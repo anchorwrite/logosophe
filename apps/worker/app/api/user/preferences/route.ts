@@ -1,3 +1,4 @@
+import {auditedMutation} from '@/lib/audit-log';
 import { NextResponse } from 'next/server';
 import { auth } from '@/auth';
 import { getCloudflareContext } from '@opennextjs/cloudflare';
@@ -82,7 +83,7 @@ export async function PUT(request: Request) {
         ? [theme, language, session.user.email]
         : [theme, session.user.email];
       
-      await db.prepare(updateQuery).bind(...bindParams).run();
+      await auditedMutation(db,db.prepare(updateQuery).bind(...bindParams),{actor:session.user.email,action:'account_preferences_updated',target:session.user.email,details:{fields:['Theme','Language']}});
     } else {
       // Create new preferences
       const insertQuery = language
@@ -93,7 +94,7 @@ export async function PUT(request: Request) {
         ? [session.user.email, theme, language]
         : [session.user.email, theme];
       
-      await db.prepare(insertQuery).bind(...bindParams).run();
+      await auditedMutation(db,db.prepare(insertQuery).bind(...bindParams),{actor:session.user.email,action:'account_preferences_updated',target:session.user.email,details:{fields:['Theme','Language']}});
     }
 
     return NextResponse.json({ 

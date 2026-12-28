@@ -1,5 +1,5 @@
+import {auditedMutation} from '@/lib/audit-log';
 import { NextResponse } from 'next/server';
-import { SystemLogs } from '@/lib/system-logs';
 import { getDB } from '@/lib/request-context';
 import { isSystemAdmin } from '@/lib/access';
 import { auth } from '@/auth';
@@ -19,7 +19,7 @@ export async function POST() {
     }
 
     try {
-        const systemLogs = new SystemLogs(db);
+
         
         // Get both retention and hard delete delay settings
         const retentionSetting = await db.prepare(`
@@ -34,8 +34,10 @@ export async function POST() {
         const hardDeleteDelay = delaySetting ? parseInt((delaySetting as any).Value) : 7; // Default to 7 days
         
         // Hard delete archived logs that are older than retention + hard delete delay
-        const result = await systemLogs.hardDeleteArchivedLogs(retentionDays, hardDeleteDelay);
-        
+        const cutoff=new Date(Date.now()-(retentionDays+hardDeleteDelay)*86400000).toISOString();
+        const deleted=await auditedMutation(db,db.prepare('DELETE FROM SystemLogs WHERE IsDeleted=1 AND julianday(Timestamp)<julianday(?)').bind(cutoff),{actor:session.user.email,action:'audit_archived_logs_purged',access:'delete',target:'archived_logs'});
+        const result={deleted:deleted.meta.changes||0,errors:0};
+
         return NextResponse.json(result);
     } catch (error) {
         console.error('Error hard deleting archived logs:', error);

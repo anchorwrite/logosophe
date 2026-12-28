@@ -1,3 +1,4 @@
+import {recordAudit} from '@/lib/audit-log';
 import { NextResponse } from 'next/server';
 import { SystemLogs } from '@/lib/system-logs';
 import { getDB } from '@/lib/request-context';
@@ -72,6 +73,8 @@ export async function POST() {
             csvHeaders.join(','),
             ...csvRows.map(row => row.map(field => `"${field}"`).join(','))
         ].join('\n');
+
+        await recordAudit(db,{actor:session.user.email,action:'audit_logs_exported',access:'read',target:'archived_logs',details:{count:logs.length}});
 
         // Return uncompressed CSV with appropriate headers
         return new Response(csvContent, {

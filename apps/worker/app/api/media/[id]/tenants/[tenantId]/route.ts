@@ -1,3 +1,4 @@
+import {auditedMutation} from '@/lib/audit-log';
 import { NextRequest } from 'next/server';
 import { getCloudflareContext } from '@opennextjs/cloudflare';
 import { checkAccess } from '@/lib/access-control';
@@ -54,28 +55,14 @@ export async function DELETE(
     }
 
     // Delete the media access record
-    const deleteResult = await db.prepare(`
+    const deleteResult = await auditedMutation(db,db.prepare(`
       DELETE FROM MediaAccess
       WHERE MediaId = ? AND TenantId = ?
-    `).bind(mediaId, tenantId).run();
+    `).bind(mediaId, tenantId),{actor:access.email,tenant:tenantId,category:'media_operations',action:'media_unshared',access:'delete',target:mediaId});
 
     if (deleteResult.meta.changes === 0) {
       return new Response('No media access record found', { status: 404 });
     }
-
-    // Log the removal using NormalizedLogging
-    const normalizedLogging = new NormalizedLogging(db);
-    const { ipAddress, userAgent } = extractRequestContext(request);
-    await normalizedLogging.logMediaOperations({
-      userEmail: access.email,
-      tenantId,
-      activityType: 'remove_tenant_access',
-      accessType: 'delete',
-      targetId: mediaId,
-      targetName: mediaFile.FileName,
-      ipAddress,
-      userAgent
-    });
 
     return new Response(null, { status: 204 });
   } catch (error) {

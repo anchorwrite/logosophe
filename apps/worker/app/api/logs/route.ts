@@ -34,12 +34,10 @@ export async function GET(request: NextRequest) {
     // Check if user is system admin
     const isAdmin = await isSystemAdmin(session.user.email, db);
     
-    // If not admin, verify tenant access
-    if (!isAdmin && tenantId) {
-        const isTenantAdmin = await isTenantAdminFor(session.user.email, tenantId);
-        if (!isTenantAdmin) {
-            return new Response('Forbidden', { status: 403 });
-        }
+    // A tenant administrator must name a tenant they administer. Omitting it
+    // must never turn a tenant audit view into an unfiltered system export.
+    if (!isAdmin && (!tenantId || !await isTenantAdminFor(session.user.email,tenantId))) {
+        return new Response('Forbidden', {status:403});
     }
 
     const systemLogs = new SystemLogs(db);

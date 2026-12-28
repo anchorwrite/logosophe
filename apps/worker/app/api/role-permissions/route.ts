@@ -1,3 +1,5 @@
+import { isSystemAdmin } from '@/lib/access';
+import {auditedMutation} from '@/lib/audit-log';
 import { auth } from '@/auth';
 import { getCloudflareContext } from '@opennextjs/cloudflare';
 import { NextResponse } from 'next/server';
@@ -51,6 +53,7 @@ export async function POST(request: Request) {
     delId?: string;
   };
   const operation = body.op || 'select';
+  if (!['select','populate'].includes(operation) && !await isSystemAdmin(session.user.email,db)) return new NextResponse('Forbidden',{status:403});
 
   try {
     switch (operation) {
@@ -68,10 +71,10 @@ export async function POST(request: Request) {
         if (!body.RoleId || !body.PermissionId) {
           return new NextResponse('Missing required fields', { status: 400 });
         }
-        const result = await db.prepare(`
+        const result = await auditedMutation(db,db.prepare(`
           INSERT INTO RolePermissions (RoleId, PermissionId)
           VALUES (?, ?)
-        `).bind(body.RoleId, body.PermissionId).run();
+        `).bind(body.RoleId, body.PermissionId),{actor:session.user.email,category:'access_control',action:'grant_created',target:body.RoleId!,details:{permissionId:body.PermissionId??null}});
         return NextResponse.json({ success: true, message: 'Role permission created successfully' });
       }
       case 'populate': {
@@ -105,20 +108,20 @@ export async function POST(request: Request) {
         
         // If both RoleId and PermissionId are provided, use them both in the query
         if (body.RoleId && body.PermissionId) {
-          const result = await db.prepare(`
+          const result = await auditedMutation(db,db.prepare(`
             UPDATE RolePermissions 
             SET PermissionId = ?
             WHERE RoleId = ? AND PermissionId = ?
-          `).bind(body.PermissionId, body.RoleId, body.PermissionId).run();
+          `).bind(body.PermissionId, body.RoleId, body.PermissionId),{actor:session.user.email,category:'access_control',action:'grant_updated',target:body.RoleId!,details:{permissionId:body.PermissionId??null}});
           return NextResponse.json({ success: true, message: 'Role permission updated successfully' });
         }
         
         // Otherwise, just use the updateId
-        const result = await db.prepare(`
+        const result = await auditedMutation(db,db.prepare(`
           UPDATE RolePermissions 
           SET PermissionId = ?
           WHERE RoleId = ?
-        `).bind(body.PermissionId, body.updateId).run();
+        `).bind(body.PermissionId, body.updateId),{actor:session.user.email,category:'access_control',action:'grant_updated',target:body.updateId!,details:{permissionId:body.PermissionId??null}});
         return NextResponse.json({ success: true, message: 'Role permission updated successfully' });
       }
       case 'delete': {
@@ -128,18 +131,18 @@ export async function POST(request: Request) {
         
         // If both RoleId and PermissionId are provided, use them both in the query
         if (body.RoleId && body.PermissionId) {
-          const result = await db.prepare(`
+          const result = await auditedMutation(db,db.prepare(`
             DELETE FROM RolePermissions 
             WHERE RoleId = ? AND PermissionId = ?
-          `).bind(body.RoleId, body.PermissionId).run();
+          `).bind(body.RoleId, body.PermissionId),{actor:session.user.email,category:'access_control',action:'grant_deleted',target:body.RoleId!,details:{permissionId:body.PermissionId??null}});
           return NextResponse.json({ success: true, message: 'Role permission deleted successfully' });
         }
         
         // Otherwise, just use the delId
-        const result = await db.prepare(`
+        const result = await auditedMutation(db,db.prepare(`
           DELETE FROM RolePermissions 
           WHERE RoleId = ?
-        `).bind(body.delId).run();
+        `).bind(body.delId),{actor:session.user.email,category:'access_control',action:'grant_deleted',target:body.delId!,details:{permissionId:body.PermissionId??null}});
         return NextResponse.json({ success: true, message: 'Role permission deleted successfully' });
       }
       default:

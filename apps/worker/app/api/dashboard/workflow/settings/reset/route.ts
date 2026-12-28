@@ -1,3 +1,4 @@
+import {auditStatement} from '@/lib/audit-log';
 import { NextRequest, NextResponse } from 'next/server';
 import { checkAccess } from '@/lib/access-control';
 import { isSystemAdmin } from '@/lib/access';
@@ -21,7 +22,7 @@ export async function POST(request: NextRequest) {
       isGlobalAdmin: boolean;
     };
 
-    const { userEmail } = body;
+    const userEmail=access.email;
 
     const { env } = await getCloudflareContext({async: true});
     const db = env.DB;
@@ -53,27 +54,10 @@ export async function POST(request: NextRequest) {
     // Reset settings in database
     const timestamp = new Date().toISOString();
     
-    for (const [key, value] of Object.entries(defaultSettings)) {
-      await db.prepare(`
-        INSERT OR REPLACE INTO SystemSettings (Key, Value, UpdatedAt, UpdatedBy)
-        VALUES (?, ?, ?, ?)
-      `).bind(`workflow_${key}`, value.toString(), timestamp, userEmail).run();
-    }
-
-    // Log the settings reset
-    const normalizedLogging = new NormalizedLogging(db);
-    const { ipAddress, userAgent } = extractRequestContext(request);
-    await normalizedLogging.logWorkflowOperations({
-      userEmail: userEmail,
-      tenantId: 'system',
-      activityType: 'workflow_settings_reset',
-      accessType: 'admin',
-      targetId: 'workflow_settings',
-      targetName: 'Workflow Settings',
-      ipAddress,
-      userAgent,
-      metadata: { settings: Object.keys(defaultSettings) }
-    });
+    await db.batch([
+      ...Object.entries(defaultSettings).map(([key,value])=>db.prepare('INSERT OR REPLACE INTO SystemSettings(Key,Value,UpdatedAt,UpdatedBy) VALUES(?,?,?,?)').bind(`workflow_${key}`,String(value),timestamp,userEmail)),
+      auditStatement(db,{actor:userEmail,category:'workflow_operations',action:'workflow_settings_reset',target:'workflow_settings',details:{fields:Object.keys(defaultSettings)}}),
+    ]);
 
     return NextResponse.json({
       success: true,

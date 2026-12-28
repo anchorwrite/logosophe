@@ -1,3 +1,4 @@
+import {auditStatement} from '@/lib/audit-log';
 import { subscriberRoleStatements } from '@/lib/subscriber-management';
 import { NextResponse } from "next/server";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
@@ -67,6 +68,7 @@ export async function POST(request: Request) {
         db.prepare(`INSERT INTO UserRoles(TenantId,Email,RoleId) VALUES(?,?,'user') ON CONFLICT(TenantId,Email,RoleId) DO NOTHING`).bind(tenantId,body.Id),
       ]),
       ...subscriberRoleStatements(db,body.Id),
+      auditStatement(db,{actor:session.user.email,category:'user_management',action:'subscriber_created',target:body.Id}),
     ]);
 
     return NextResponse.json({ 

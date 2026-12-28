@@ -112,34 +112,12 @@ export class NormalizedLogging {
   async safeNormalizedLog(
     logOperation: () => Promise<number>,
     operationName: string,
-    fallbackData?: Partial<NormalizedLogData>
+    _fallbackData?: Partial<NormalizedLogData>
   ): Promise<number | null> {
     try {
       return await logOperation();
     } catch (error) {
       console.error(`[NORMALIZED LOGGING ERROR] Failed to log ${operationName}:`, error);
-
-      // Try to log the logging failure if we have fallback data
-      if (fallbackData) {
-        try {
-          await this.createNormalizedLog({
-            logType: 'system_operations',
-            timestamp: new Date().toISOString(),
-            userEmail: fallbackData.userEmail || 'system',
-            activityType: 'logging_failure',
-            accessType: 'admin',
-            targetId: fallbackData.targetId || 'unknown',
-            targetName: fallbackData.targetName || 'unknown',
-            metadata: {
-              originalOperation: operationName,
-              error: error instanceof Error ? error.message : String(error),
-              fallbackData
-            }
-          });
-        } catch (fallbackError) {
-          console.error('[CRITICAL] Even fallback normalized logging failed:', fallbackError);
-        }
-      }
 
       return null;
     }

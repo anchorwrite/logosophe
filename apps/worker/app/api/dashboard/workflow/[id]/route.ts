@@ -1,3 +1,4 @@
+import {auditedMutation,auditStatement} from '@/lib/audit-log';
 import { NextRequest, NextResponse } from 'next/server';
 import { checkAccess } from '@/lib/access-control';
 import { isSystemAdmin } from '@/lib/access';
@@ -215,13 +216,16 @@ export async function PUT(
       }
     }
 
+    const auditTarget=await db.prepare('SELECT TenantId,Status FROM Workflows WHERE Id=?').bind(workflowId).first<{TenantId:string;Status:string}>();
+    if(!auditTarget)return NextResponse.json({error:'Workflow not found'},{status:404});
+
     // Update workflow based on action
     let updateQuery = '';
     const updateParams: any[] = [];
 
     switch (action) {
       case 'terminate':
-        updateQuery = 'UPDATE Workflows SET Status = ?, CompletedAt = datetime("now"), CompletedBy = ? WHERE Id = ?';
+        updateQuery = `UPDATE Workflows SET Status = ?, CompletedAt = datetime('now'), CompletedBy = ? WHERE Id = ?`;
         updateParams.push('cancelled', access.email, workflowId);
         break;
       case 'reactivate':
@@ -230,7 +234,7 @@ export async function PUT(
         break;
       case 'delete':
         // Soft delete - set status to deleted
-        updateQuery = 'UPDATE Workflows SET Status = ?, UpdatedAt = datetime("now") WHERE Id = ?';
+        updateQuery = `UPDATE Workflows SET Status = ?, UpdatedAt = datetime('now') WHERE Id = ?`;
         updateParams.push('deleted', workflowId);
         break;
       case 'hard_delete':
@@ -256,10 +260,11 @@ export async function PUT(
           await workflowHistoryLogger.logWorkflowPermanentlyDeleted(workflowData, access.email);
 
           // Delete in order to respect foreign key constraints
-          await db.prepare('DELETE FROM WorkflowMessages WHERE WorkflowId = ?').bind(workflowId).run();
-          await db.prepare('DELETE FROM WorkflowParticipants WHERE WorkflowId = ?').bind(workflowId).run();
-          await db.prepare('DELETE FROM WorkflowInvitations WHERE WorkflowId = ?').bind(workflowId).run();
-          await db.prepare('DELETE FROM Workflows WHERE Id = ?').bind(workflowId).run();
+          await db.batch([
+            ...['WorkflowMessages','WorkflowParticipants','WorkflowInvitations'].map(table=>db.prepare(`DELETE FROM ${table} WHERE WorkflowId=?`).bind(workflowId)),
+            db.prepare('DELETE FROM Workflows WHERE Id=?').bind(workflowId),
+            auditStatement(db,{actor:access.email,tenant:auditTarget.TenantId,category:'workflow_operations',action:'workflow_permanently_deleted',access:'delete',target:workflowId},true),
+          ]);
 
           return NextResponse.json({
             success: true,
@@ -273,7 +278,7 @@ export async function PUT(
     }
 
     if (updateQuery) {
-      await db.prepare(updateQuery).bind(...updateParams).run();
+      await auditedMutation(db,db.prepare(updateQuery).bind(...updateParams),{actor:access.email,tenant:auditTarget.TenantId,category:'workflow_operations',action:`workflow_${action}`,target:workflowId,details:{previous:auditTarget.Status,next:String(updateParams[0])}});
     }
 
     return NextResponse.json({

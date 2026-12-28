@@ -1,3 +1,4 @@
+import {auditStatement,recordAudit} from '@/lib/audit-log';
 import { subscriberRoleStatements } from '@/lib/subscriber-management';
 import { eraseSubscriber } from '@/lib/erase-account';
 import { NextResponse } from "next/server";
@@ -294,6 +295,7 @@ export async function POST(request: Request) {
           ).run();
         }
 
+        await recordAudit(db,{actor:session.user.email,category:'user_management',action:'subscriber_enrollment_started',target:body.Id!});
         // DON'T add subscriber role yet - wait until email verification
         // The role will be added in the verify-email endpoint after successful verification
 
@@ -327,6 +329,7 @@ export async function POST(request: Request) {
         await db.batch([
           db.prepare(`UPDATE Subscribers SET ${entries.map(([key])=>`"${key}"=?`).join(',')},UpdatedAt=CURRENT_TIMESTAMP WHERE Email=?`)
             .bind(...entries.map(([,value])=>typeof value==='boolean'?Number(value):value),body.updateId),
+          auditStatement(db,{actor:session.user.email,category:'user_management',action:'subscriber_updated',target:body.updateId!,details:{fields:Object.keys(body).filter(k=>!['op','updateId'].includes(k))}},true),
           ...subscriberRoleStatements(db,body.updateId),
         ]);
 
@@ -348,6 +351,7 @@ export async function POST(request: Request) {
         await db.batch([
           db.prepare(`UPDATE Subscribers SET Active=0,Left=CURRENT_TIMESTAMP,EmailVerified=NULL,
             VerificationToken=NULL,VerificationExpires=NULL,UpdatedAt=CURRENT_TIMESTAMP WHERE Email=?`).bind(body.Id),
+          auditStatement(db,{actor:session.user.email,category:'user_management',action:'subscriber_deactivated',target:body.Id!},true),
           ...subscriberRoleStatements(db,body.Id),
         ]);
 
