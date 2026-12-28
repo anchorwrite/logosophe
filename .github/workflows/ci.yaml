@@ -54,6 +54,7 @@ jobs:
           node scripts/test-tenant-workflow-access.mjs
           node scripts/test-subscription-safety.mjs
           node scripts/test-verification-page.mjs
+          node scripts/test-language-preferences.mjs
           node scripts/test-d1-query-result.mjs
 
       - name: Local development migration startup

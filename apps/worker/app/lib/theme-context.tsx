@@ -1,8 +1,10 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useState, useRef } from 'react';
 import { authClient } from '@/lib/auth-client';
-import { D1Database } from '@cloudflare/workers-types';
+import { useRouter } from 'next/navigation';
+import i18n from '@/translation';
+import { languagePath } from './language-preference';
 import { SupportedLanguageCode, isValidLanguageCode, DEFAULT_LANGUAGE } from './languages';
 
 type Theme = 'light' | 'dark';
@@ -32,6 +34,8 @@ const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 const THEME_STORAGE_KEY = 'logosophe-theme';
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
+  const preferenceRevision = useRef(0);
   const { data: session, isPending: status_isPending } = authClient.useSession();
   const status = status_isPending ? 'loading' : session ? 'authenticated' : 'unauthenticated';
   const [theme, setThemeState] = useState<Theme>('light');
@@ -43,64 +47,59 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   const isAuthenticated = !!session?.user?.email;
 
-  // Load theme on mount
+  // Restore preferences without writing browser defaults over an account's saved choice.
   useEffect(() => {
-    const loadTheme = async () => {
+    if (status === 'loading') return;
+    let active = true;
+    const revision = preferenceRevision.current;
+    setIsLoading(true);
+    const applyLanguage = (value: string | null) => {
+      if (!value || !isValidLanguageCode(value)) return;
+      setLanguageState(value);
+      void i18n.changeLanguage(value);
+      document.documentElement.lang = value;
+      const current = window.location.pathname + window.location.search + window.location.hash;
+      // Verification links are one-use: restoring preferences must not remount them.
+      const target = /^\/[^/]+\/verify-email(?:\/|$)/.test(current) ? current : languagePath(current, value);
+      if (target !== current) router.replace(target);
+    };
+    const applyBrowserPreferences = () => {
+      const storedTheme = localStorage.getItem(THEME_STORAGE_KEY);
+      if (storedTheme === 'light' || storedTheme === 'dark') setThemeState(storedTheme);
+      const routeLanguage = window.location.pathname.split('/')[1];
+      applyLanguage(isValidLanguageCode(routeLanguage) ? routeLanguage : localStorage.getItem('logosophe-language'));
+      setIsPersistentState(false);
+      setUserEmail(session?.user?.email || null);
+      setUserProvider(null);
+    };
+    const loadPreferences = async () => {
       try {
         if (isAuthenticated) {
-          // Try to load from database first
-          const response = await fetch('/api/user/preferences');
+          const response = await fetch('/api/user/preferences', {cache: 'no-store'});
+          if (!active || revision !== preferenceRevision.current) return;
           if (response.ok) {
             const data = await response.json() as PreferencesResponse;
-            setThemeState(data.theme);
-            setLanguageState(data.language);
+            if (!active || revision !== preferenceRevision.current) return;
+            setThemeState(data.theme === 'dark' ? 'dark' : 'light');
+            applyLanguage(data.language);
             setIsPersistentState(data.isPersistent);
             setUserEmail(data.email);
             setUserProvider(data.provider);
-          } else {
-            // Fallback to localStorage
-            const storedTheme = localStorage.getItem(THEME_STORAGE_KEY) as Theme;
-            const storedLanguage = localStorage.getItem('logosophe-language');
-            if (storedTheme && ['light', 'dark'].includes(storedTheme)) {
-              setThemeState(storedTheme);
-            }
-            if (storedLanguage && isValidLanguageCode(storedLanguage)) {
-              setLanguageState(storedLanguage as SupportedLanguageCode);
-            }
-            setIsPersistentState(false);
-          }
-        } else {
-          // Anonymous user - load from localStorage
-          const storedTheme = localStorage.getItem(THEME_STORAGE_KEY) as Theme;
-          const storedLanguage = localStorage.getItem('logosophe-language');
-          if (storedTheme && ['light', 'dark'].includes(storedTheme)) {
-            setThemeState(storedTheme);
-          }
-          if (storedLanguage && isValidLanguageCode(storedLanguage)) {
-            setLanguageState(storedLanguage as SupportedLanguageCode);
-          }
-          setIsPersistentState(false);
-        }
+          } else applyBrowserPreferences();
+        } else applyBrowserPreferences();
       } catch (error) {
-        console.error('Error loading theme:', error);
-        // Fallback to localStorage for any error
-        const storedTheme = localStorage.getItem(THEME_STORAGE_KEY) as Theme;
-        if (storedTheme && ['light', 'dark'].includes(storedTheme)) {
-          setThemeState(storedTheme);
-        }
-        setIsPersistentState(false);
+        if (active && revision === preferenceRevision.current) applyBrowserPreferences();
       } finally {
-        setIsLoading(false);
+        if (active) setIsLoading(false);
       }
     };
-
-    if (status !== 'loading') {
-      loadTheme();
-    }
-  }, [isAuthenticated, status]);
+    void loadPreferences();
+    return () => { active = false; };
+  }, [isAuthenticated, status, session?.user?.email, router]);
 
   // Update theme function
   const setTheme = async (newTheme: Theme) => {
+    preferenceRevision.current++;
     setThemeState(newTheme);
     
     // Store in localStorage for all users
@@ -114,7 +113,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
           headers: {
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({ theme: newTheme, language }),
+          body: JSON.stringify({ theme: newTheme }),
         });
         if (!response.ok) {
           console.error('Failed to update theme in database:', response.status);
@@ -127,7 +126,13 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   // Update language function
   const setLanguage = async (newLanguage: SupportedLanguageCode) => {
+    preferenceRevision.current++;
     setLanguageState(newLanguage);
+    void i18n.changeLanguage(newLanguage);
+    document.documentElement.lang = newLanguage;
+    const current = window.location.pathname + window.location.search + window.location.hash;
+    const target = languagePath(current, newLanguage);
+    if (target !== current) router.replace(target);
     
     // Store in localStorage for all users
     localStorage.setItem('logosophe-language', newLanguage);
@@ -150,34 +155,6 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       }
     }
   };
-
-  // Migrate localStorage to database when user authenticates
-  useEffect(() => {
-    if (isAuthenticated && !isLoading) {
-      const storedTheme = localStorage.getItem(THEME_STORAGE_KEY) as Theme;
-      const storedLanguage = localStorage.getItem('logosophe-language');
-      
-      if (storedTheme && ['light', 'dark'].includes(storedTheme)) {
-        // Migrate theme to database
-        fetch('/api/user/preferences', {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ 
-            theme: storedTheme, 
-            language: (storedLanguage && isValidLanguageCode(storedLanguage)) ? storedLanguage : DEFAULT_LANGUAGE 
-          }),
-        }).then(() => {
-          // Clear localStorage after successful migration
-          localStorage.removeItem(THEME_STORAGE_KEY);
-          localStorage.removeItem('logosophe-language');
-        }).catch((error) => {
-          console.error('Error migrating preferences to database:', error);
-        });
-      }
-    }
-  }, [isAuthenticated, isLoading]);
 
   const value: ThemeContextType = {
     theme,

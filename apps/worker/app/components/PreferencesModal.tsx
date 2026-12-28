@@ -5,9 +5,7 @@ import { Button, Dialog, Flex, Text, Switch, Box, Select, AlertDialog } from '@r
 import { useTheme } from '@/lib/theme-context';
 import { Moon, Sun, Info, Globe } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useRouter, usePathname } from 'next/navigation';
 import { SUPPORTED_LANGUAGES, SupportedLanguageCode } from '@/lib/languages';
-import { shouldInternationalizePath } from '@/lib/route-utils';
 
 interface PreferencesModalProps {
   open: boolean;
@@ -17,8 +15,6 @@ interface PreferencesModalProps {
 export function PreferencesModal({ open, onOpenChange }: PreferencesModalProps) {
   const { theme, setTheme, language, setLanguage, isAuthenticated, isPersistent, isLoading, userEmail, userProvider } = useTheme();
   const { t, i18n } = useTranslation('translations');
-  const router = useRouter();
-  const pathname = usePathname();
 
   const handleThemeToggle = () => {
     const newTheme = theme === 'light' ? 'dark' : 'light';
@@ -28,30 +24,7 @@ export function PreferencesModal({ open, onOpenChange }: PreferencesModalProps) 
   const handleLanguageChange = (newLanguage: string) => {
     const languageCode = newLanguage as SupportedLanguageCode;
     
-    // For all users, change language immediately
-    // Update the persisted language preference
     setLanguage(languageCode);
-    
-    // Change the language in i18n
-    i18n.changeLanguage(languageCode);
-    
-    // For anonymous users, also navigate if on internationalized route
-    if (!isAuthenticated) {
-      // Check if we're on an internationalized route (has language prefix)
-      const pathSegments = pathname.split('/');
-      const hasLanguagePrefix = pathSegments.length > 1 && 
-        Object.keys(SUPPORTED_LANGUAGES).includes(pathSegments[1]);
-      
-      // Use the same logic as middleware to determine if path should be internationalized
-      if (hasLanguagePrefix && shouldInternationalizePath(pathname)) {
-        // For internationalized routes, navigate to the new language path
-        const pathWithoutLang = pathSegments.slice(2).join('/');
-        const newPath = `/${languageCode}/${pathWithoutLang}`;
-        router.push(newPath);
-      }
-    }
-    // For authenticated users, just change language without navigation
-    // The page will re-render with the new language
   };
 
 
