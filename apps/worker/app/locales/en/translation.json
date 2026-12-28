@@ -1119,7 +1119,10 @@
     "goHome": "Go to Homepage",
     "goToHarbor": "Go to Harbor",
     "invalidToken": "This verification link is invalid or has expired. Please request a new verification email.",
-    "alreadyVerifiedMessage": "This email has already been verified."
+    "alreadyVerifiedMessage": "This email has already been verified.",
+    "successMessage": "Your email address has been verified successfully.",
+    "failedMessage": "We could not verify your email address. Please try again later.",
+    "networkError": "We could not connect to the verification service. Please try again later."
   },
   "subscriber_pages": {
     "title": "Subscriber Pages",

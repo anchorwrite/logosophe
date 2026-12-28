@@ -1115,7 +1115,10 @@
     "goHome": "Aller à la page d’accueil",
     "goToHarbor": "Aller sur Harbor",
     "invalidToken": "Ce lien de vérification est invalide ou a expiré. Merci de demander un nouvel e-mail de vérification.",
-    "alreadyVerifiedMessage": "Ce mail a déjà été vérifié."
+    "alreadyVerifiedMessage": "Ce mail a déjà été vérifié.",
+    "successMessage": "Ton adresse e-mail a bien été vérifiée.",
+    "failedMessage": "Nous n’avons pas pu vérifier ton adresse e-mail. Réessaie plus tard.",
+    "networkError": "Nous n’avons pas pu joindre le service de vérification. Réessaie plus tard."
   },
   "emails": {
     "verification": {

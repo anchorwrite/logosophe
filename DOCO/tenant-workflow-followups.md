@@ -41,3 +41,9 @@ The managed directory begins with additive migrations 0040 and 0041. It delibera
 The focused automated check is `node scripts/test-subscription-safety.mjs` from `apps/worker`. `node scripts/test-dev-migrations.mjs` from the repository root verifies the real Yarn startup chain using fake local executables and in-memory SQLite; it starts no server and creates no D1 resource.
 
 The account owner has completed the Forge transition; [Resend Forge](./RESEND_FORGE.md) retains the configuration guidance and records completion. The obsolete email Worker and URL secret remain retired, and the shared Logosophe D1 is retained.
+
+### Verification page rendering
+
+The verification route loads its five-language copy on the server and passes it to the client. Server markup and the first browser render therefore use the same strings, independent of shared i18n initialization. The client reuses one pending request per mounted token when development Strict Mode repeats effects, preventing a second consumed-proof response from overwriting success. Success and error bodies are localized, shown once, and navigation retains the route language. Invalid/replayed proofs remain rejected by the server; rendering does not weaken proof validation.
+
+`node scripts/test-verification-page.mjs` from `apps/worker` checks route-language SSR and request parsing in CI. For the full local browser check, use `node scripts/test-verification-page.mjs --browser /path/to/project-with-playwright` with the existing Anchorwrite browser-test installation. It hydrates actual server markup in development Strict Mode across all five languages and mocks every API response. These checks send no email, consume no real tokens and change no accounts.

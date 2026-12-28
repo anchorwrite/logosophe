@@ -1115,7 +1115,10 @@
     "goHome": "Ir a la página principal",
     "goToHarbor": "Ir a Puerto",
     "invalidToken": "Este enlace de verificación no es válido o ha caducado. Por favor solicita un nuevo correo de verificación.",
-    "alreadyVerifiedMessage": "Este correo ya ha sido verificado."
+    "alreadyVerifiedMessage": "Este correo ya ha sido verificado.",
+    "successMessage": "Tu dirección de correo electrónico se ha verificado correctamente.",
+    "failedMessage": "No hemos podido verificar tu dirección de correo electrónico. Inténtalo de nuevo más tarde.",
+    "networkError": "No hemos podido conectar con el servicio de verificación. Inténtalo de nuevo más tarde."
   },
   "emails": {
     "verification": {

@@ -1115,7 +1115,10 @@
         "goHome": "Ga naar de startpagina",
         "goToHarbor": "Ga naar Haven",
         "invalidToken": "Deze verificatielink is ongeldig of verlopen. Vraag een nieuwe verificatiemail aan.",
-        "alreadyVerifiedMessage": "Dit e-mailadres is al geverifieerd."
+        "alreadyVerifiedMessage": "Dit e-mailadres is al geverifieerd.",
+        "successMessage": "Je e-mailadres is succesvol geverifieerd.",
+        "failedMessage": "We konden je e-mailadres niet verifiëren. Probeer het later opnieuw.",
+        "networkError": "We konden geen verbinding maken met de verificatieservice. Probeer het later opnieuw."
     },
     "emails": {
         "verification": {
