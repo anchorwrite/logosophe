@@ -31,8 +31,9 @@ export async function deliverPublicForm(request:Request,env:FormEnvironment,kind
     ?`Name: ${data.name}\nEmail: ${data.email}\nOrganization: ${data.organization}\nPurpose: ${data.purpose}\n\nAdditional Details:\n${data.message}`
     :`Name: ${data.name}\nEmail: ${data.email}\nSubject: ${data.subject}\n\nMessage:\n${data.message}`;
   try{
-    const response=await fetch('https://api.resend.com/emails',{method:'POST',redirect:'error',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({from,to,subject:data.subject,html:escapeHTML(text).replace(/\n/g,'<br>'),text})});
-    if(!response.ok){console.error('Public form email delivery was rejected');return json({error:'Your message could not be sent. Please try again later.'},502);}
+    // Manual redirects work with the deployed compatibility date and never forward the API key.
+    const response=await fetch('https://api.resend.com/emails',{method:'POST',redirect:'manual',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({from,to,subject:data.subject,html:escapeHTML(text).replace(/\n/g,'<br>'),text})});
+    if(!response.ok){console.error('Public form email delivery was rejected',{status:response.status});return json({error:'Your message could not be sent. Please try again later.'},502);}
   }catch{console.error('Public form email delivery could not finish');return json({error:'Your message could not be sent. Please try again later.'},502);}
   try{await recordAudit(env.DB,{actor:'anonymous',action:kind==='contact'?'public_contact_submitted':'public_tenant_application_submitted',target:crypto.randomUUID(),details:{fields:kind==='contact'?['name','email','subject','message']:['name','email','organization','purpose','message']}});}
   catch{console.error('Public form action audit could not be recorded');}
