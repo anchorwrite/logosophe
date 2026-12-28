@@ -44,7 +44,9 @@
     }
   },
   "vars": {
-    "NEXTJS_ENV": "production"
+    "NEXTJS_ENV": "production",
+    "EMAIL_FROM_ADDRESS": "info@logosophe.com",
+    "EMAIL_TO_ADDRESS": "logosophe@icloud.com"
   },
   "routes": [
     {

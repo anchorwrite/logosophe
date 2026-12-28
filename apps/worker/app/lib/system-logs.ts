@@ -99,12 +99,12 @@ export class SystemLogs {
         }
 
         if (params.startDate) {
-            conditions.push('Timestamp >= ?');
+            conditions.push('julianday(Timestamp) >= julianday(?)');
             bindings.push(params.startDate);
         }
 
         if (params.endDate) {
-            conditions.push('Timestamp <= ?');
+            conditions.push('julianday(Timestamp) <= julianday(?)');
             bindings.push(params.endDate);
         }
 
@@ -179,7 +179,7 @@ export class SystemLogs {
                 IsDeleted
             FROM SystemLogs
             ${whereClause}
-            ORDER BY ${dbSortField} ${dbSortOrder}
+            ORDER BY ${dbSortField === 'Timestamp' ? 'julianday(Timestamp)' : dbSortField} ${dbSortOrder}
         `;
 
         // Only add LIMIT and OFFSET if they are provided
@@ -399,7 +399,7 @@ export class SystemLogs {
                 UPDATE SystemLogs 
                 SET IsDeleted = 1 
                 WHERE IsDeleted = 0 
-                AND Timestamp < ?
+                AND julianday(Timestamp) < julianday(?)
             `).bind(cutoffTimestamp).run();
 
             return { archived: result.meta.changes || 0, errors: 0 };
@@ -424,12 +424,12 @@ export class SystemLogs {
         }
 
         if (params.startDate) {
-            conditions.push('Timestamp >= ?');
+            conditions.push('julianday(Timestamp) >= julianday(?)');
             bindings.push(params.startDate);
         }
 
         if (params.endDate) {
-            conditions.push('Timestamp <= ?');
+            conditions.push('julianday(Timestamp) <= julianday(?)');
             bindings.push(params.endDate);
         }
 
@@ -504,7 +504,7 @@ export class SystemLogs {
                 IsDeleted
             FROM SystemLogs
             ${whereClause}
-            ORDER BY ${dbSortField} ${dbSortOrder}
+            ORDER BY ${dbSortField === 'Timestamp' ? 'julianday(Timestamp)' : dbSortField} ${dbSortOrder}
         `;
 
         // Only add LIMIT and OFFSET if they are provided
@@ -552,7 +552,7 @@ export class SystemLogs {
             const result = await this.db.prepare(`
                 DELETE FROM SystemLogs 
                 WHERE IsDeleted = 1 
-                AND Timestamp < ?
+                AND julianday(Timestamp) < julianday(?)
             `).bind(cutoffTimestamp).run();
 
             return { deleted: result.meta.changes || 0, errors: 0 };

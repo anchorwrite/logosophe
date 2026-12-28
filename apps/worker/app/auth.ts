@@ -1,3 +1,4 @@
+import {recordAudit} from '@/lib/audit-log';
 import { betterAuth } from 'better-auth';
 import { createAuthMiddleware } from 'better-auth/api';
 import { isTestLinkToken, testLinkAuthGuard } from '@/lib/test-session-access';
@@ -194,6 +195,11 @@ export async function createAuth() {
         delete: {
           before: async (session, context) => {
             if (context?.path === '/sign-out' && await isTestLinkToken(db, session.token)) return false;
+          },
+          after: async (session, context) => {
+            if(context?.path !== '/sign-out') return;
+            const user=await db.prepare('SELECT email FROM "user" WHERE id=?').bind(session.userId).first<{email:string}>();
+            if(user) await recordAudit(db,{actor:user.email,category:'authentication',action:'web_signout',access:'delete',target:user.email});
           },
         },
         create: {

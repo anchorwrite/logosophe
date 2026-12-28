@@ -10,7 +10,8 @@ declare namespace Cloudflare {
 		NEXTAUTH_URL: string;
 		AUTH_URL: string;
 		AUTH_REDIRECT_PROXY_URL: string;
-		EMAIL_WORKER_URL: string;
+		EMAIL_FROM_ADDRESS: string;
+		EMAIL_TO_ADDRESS: string;
 		AUTH_RESEND_KEY: string;
 		MEDIA_BUCKET: R2Bucket;
 		NEXT_INC_CACHE_R2_BUCKET: R2Bucket;

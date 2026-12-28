@@ -4,127 +4,9 @@
 
 This document covers common build and deployment issues for the logosophe project, particularly when deploying to Cloudflare Workers using OpenNext. The project features comprehensive RBAC, real-time messaging, enterprise-grade analytics, and multi-tenant architecture.
 
-## Email Worker Deployment and Configuration
+## Public form email delivery
 
-### Email Worker Architecture
-
-The project includes a separate email worker (`apps/email-worker`) that handles email processing:
-
-- **Email Worker**: `logosophe-email` - Handles email processing and sending
-- **Main Worker**: `logosophe` - Serves the Next.js application with 214 API endpoints
-- **Deployment**: Email worker is deployed via GitHub Actions [[memory:7636784]]
-
-### Email Worker Environment Setup
-
-**Production Configuration:**
-```bash
-# Set production email worker URL as secret
-cd apps/worker
-echo "https://logosophe-email.logosophe.com" | yarn wrangler secret put EMAIL_WORKER_URL
-```
-
-**Development Configuration:**
-```bash
-# Add to apps/worker/.dev.vars for local development
-EMAIL_WORKER_URL=https://logosophe-email.logosophe.com
-```
-
-**Email Worker Deployment:**
-The email worker is deployed automatically via GitHub Actions when changes are pushed to the repository. The deployment workflow is in `.github/workflows/email-worker-deployment.yaml`.
-
-### Email Worker Database
-
-The email worker uses the main D1 database (`logosophe`) for storing email-related data:
-
-- **Database Name**: `logosophe`
-- **Database ID**: `fd7b2b89-eedd-4111-ba68-fdb05cdf2995`
-- **Tables**: Uses existing database tables for email processing
-- **Local Development**: Database commands must be run from `apps/worker/` directory
-
-### Email Worker Testing
-
-**Local Testing:**
-```bash
-# Start email worker locally
-cd apps/email-worker
-yarn dev
-
-# Test email worker directly
-curl -X POST http://localhost:8787 \
-  -H "Content-Type: application/json" \
-  -d '{"name":"Test","email":"test@example.com","subject":"Test","message":"Test message"}'
-```
-
-**Production Testing:**
-```bash
-# Test production email worker
-curl -X POST https://logosophe-email.logosophe.com \
-  -H "Content-Type: application/json" \
-  -d '{"name":"Test","email":"test@example.com","subject":"Test","message":"Test message"}'
-```
-
-### Contact Form Integration
-
-The contact form (`apps/worker/app/components/ContactForm/index.tsx`) submits to `/api/contact`, which then calls the email worker:
-
-1. **Contact Form** → `/api/contact` (main worker)
-2. **Contact API** → `EMAIL_WORKER_URL` (email worker)
-3. **Email Worker** → Database storage + Email sending
-4. **Response** → Success/error back to contact form
-
-### Email Worker Configuration Files
-
-**wrangler.jsonc (Email Worker):**
-```jsonc
-{
-  "name": "logosophe-email",
-  "main": "app/index.ts",
-  "compatibility_date": "2024-01-01"
-}
-```
-
-**Environment Variables:**
-- `EMAIL_WORKER_URL`: Set as Cloudflare secret for production, `.dev.vars` for development
-- Email configuration handled through the main worker's email system
-
-### Troubleshooting Email Worker Issues
-
-**Common Issues:**
-
-1. **Email Worker Not Responding:**
-   - Check if email worker is deployed: `wrangler tail logosophe-email`
-   - Verify environment variables are set correctly
-   - Check email worker logs for errors
-
-2. **Contact Form Not Working:**
-   - Verify `EMAIL_WORKER_URL` is set correctly in main worker
-   - Check that main worker can reach email worker URL
-   - Test email worker directly to isolate issues
-
-3. **Database Connection Issues:**
-   - Verify D1 database is accessible: `yarn wrangler d1 execute logosophe --command "SELECT 1"`
-   - Check database binding in email worker configuration
-   - Ensure local database is created for development
-   - **Note**: All wrangler commands must be run from `apps/worker/` directory
-
-4. **Email Not Sending:**
-   - Check Cloudflare Email configuration in dashboard
-   - Verify email binding is configured correctly
-   - Check email worker logs for send_email binding errors
-
-**Debugging Commands:**
-```bash
-# Check email worker status
-wrangler tail logosophe-email
-
-# Test database connection
-yarn wrangler d1 execute logosophe --command "SELECT COUNT(*) FROM SystemLogs"
-
-# Test email worker directly
-curl -X POST https://logosophe-email.logosophe.com \
-  -H "Content-Type: application/json" \
-  -d '{"name":"Test","email":"test@example.com","subject":"Test","message":"Test"}'
-```
+The separate email Worker has been retired. Contact forms and tenant applications now send directly from the main Worker using its existing Resend key. See [EMAIL.md](EMAIL.md) for current configuration and retirement notes. No history migration or separate deployment is required.
 
 ## Common Issues
 
@@ -182,8 +64,6 @@ echo "YOUR_APPLE_CLIENT_ID" | yarn wrangler secret put AUTH_APPLE_ID
 # Generate and set Apple JWT secret (see Apple JWT Generation section below)
 echo "YOUR_APPLE_JWT_SECRET" | yarn wrangler secret put AUTH_APPLE_SECRET
 
-# Set worker URL secrets
-echo "https://logosophe-email.logosophe.com" | yarn wrangler secret put EMAIL_WORKER_URL
 
 # Verify secrets are set
 yarn wrangler secret list

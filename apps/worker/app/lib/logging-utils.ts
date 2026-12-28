@@ -1,3 +1,4 @@
+import {SystemLogs} from './system-logs';
 /**
  * Standardized logging utilities for consistent error handling and logging patterns
  */
@@ -11,40 +12,12 @@ import { NormalizedLogging } from './normalized-logging';
 export async function safeLog(
     logOperation: () => Promise<number | null>,
     operationName: string,
-    fallbackMetadata?: Record<string, any>
+    _fallbackMetadata?: Record<string, any>
 ): Promise<number | null> {
     try {
         return await logOperation();
     } catch (error) {
         console.error(`[LOGGING ERROR] Failed to log ${operationName}:`, error);
-        
-        // If we have fallback metadata, try to log the logging failure
-        if (fallbackMetadata) {
-            try {
-                const { getCloudflareContext } = await import('@opennextjs/cloudflare');
-                const context = await getCloudflareContext({ async: true });
-                const db = context.env.DB;
-                const normalizedLogging = new NormalizedLogging(db);
-                
-                await normalizedLogging.logSystemOperations({
-                    userEmail: fallbackMetadata.userEmail || 'system',
-                    tenantId: 'system',
-                    activityType: 'logging_failure',
-                    accessType: 'admin',
-                    targetId: fallbackMetadata.targetId || 'unknown',
-                    targetName: fallbackMetadata.targetName || 'unknown',
-                    ipAddress: undefined,
-                    userAgent: undefined,
-                    metadata: {
-                        originalOperation: operationName,
-                        error: error instanceof Error ? error.message : String(error),
-                        fallbackMetadata
-                    }
-                });
-            } catch (fallbackError) {
-                console.error('[CRITICAL] Even fallback logging failed:', fallbackError);
-            }
-        }
         
         return null;
     }
@@ -71,7 +44,9 @@ export async function logApiOperation(
     const normalizedLogging = new NormalizedLogging(db);
     
     const result = await safeLog(
-        () => normalizedLogging.logSystemOperations({
+        () => new SystemLogs(db).createLog({
+            logType: operation.logType as any,
+            timestamp: new Date().toISOString(),
             userEmail: operation.userEmail,
             tenantId: operation.tenantId || 'system',
             activityType: operation.activityType || 'api_operation',

@@ -1,3 +1,4 @@
+import {auditedMutation} from '@/lib/audit-log';
 import { NextRequest, NextResponse } from 'next/server';
 import { getCloudflareContext } from '@opennextjs/cloudflare';
 import { detectLanguageFromHeaders, getEmailTemplate, renderWelcomeEmail } from '@/lib/email-templates';
@@ -90,7 +91,7 @@ export async function GET(
     }
 
     // Mark email as verified, activate subscriber, and clear verification token
-    const updateResult = await db.prepare(`
+    const updateResult = await auditedMutation(db,db.prepare(`
       UPDATE Subscribers
       SET EmailVerified = CURRENT_TIMESTAMP,
           Active = true,
@@ -98,7 +99,7 @@ export async function GET(
           VerificationExpires = NULL,
           UpdatedAt = CURRENT_TIMESTAMP
       WHERE Email = ?
-    `).bind(subscriber.Email).run();
+    `).bind(subscriber.Email),{actor:subscriber.Email,category:'user_management',action:'subscriber_activated',target:subscriber.Email});
 
     if ((updateResult as any).changes === 0) {
       return NextResponse.json({ error: 'Failed to verify email' }, { status: 500 });

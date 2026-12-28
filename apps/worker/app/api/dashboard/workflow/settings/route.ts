@@ -1,3 +1,4 @@
+import {auditStatement} from '@/lib/audit-log';
 import { NextRequest, NextResponse } from 'next/server';
 import { checkAccess } from '@/lib/access-control';
 import { isSystemAdmin } from '@/lib/access';
@@ -116,7 +117,8 @@ export async function POST(request: NextRequest) {
       isGlobalAdmin: boolean;
     };
 
-    const { settings, userEmail } = body;
+    const { settings } = body;
+    const userEmail=access.email;
 
     if (!settings) {
       return NextResponse.json({ error: 'Settings are required' }, { status: 400 });
@@ -161,27 +163,10 @@ export async function POST(request: NextRequest) {
     // Update settings in database
     const timestamp = new Date().toISOString();
     
-    for (const [key, value] of Object.entries(settings)) {
-      await db.prepare(`
-        INSERT OR REPLACE INTO SystemSettings (Key, Value, UpdatedAt, UpdatedBy)
-        VALUES (?, ?, ?, ?)
-      `).bind(`workflow_${key}`, value.toString(), timestamp, userEmail).run();
-    }
-
-    // Log the settings change
-    const normalizedLogging = new NormalizedLogging(db);
-    const { ipAddress, userAgent } = extractRequestContext(request);
-    await normalizedLogging.logWorkflowOperations({
-      userEmail: userEmail,
-      tenantId: 'system',
-      activityType: 'workflow_settings_updated',
-      accessType: 'admin',
-      targetId: 'workflow_settings',
-      targetName: 'Workflow Settings',
-      ipAddress,
-      userAgent,
-      metadata: { settings: Object.keys(settings) }
-    });
+    await db.batch([
+      ...Object.entries(settings).map(([key,value])=>db.prepare('INSERT OR REPLACE INTO SystemSettings(Key,Value,UpdatedAt,UpdatedBy) VALUES(?,?,?,?)').bind(`workflow_${key}`,String(value),timestamp,userEmail)),
+      auditStatement(db,{actor:userEmail,category:'workflow_operations',action:'workflow_settings_updated',target:'workflow_settings',details:{fields:Object.keys(settings)}}),
+    ]);
 
     return NextResponse.json({
       success: true,

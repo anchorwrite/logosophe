@@ -1,7 +1,8 @@
+import {auditStatement} from '@/lib/audit-log';
 import { NextRequest, NextResponse } from 'next/server';
 import { getCloudflareContext } from '@opennextjs/cloudflare';
 import { checkAccess } from '@/lib/access-control';
-import { isSystemAdmin } from '@/lib/access';
+import { isSystemAdmin, isTenantAdminFor } from '@/lib/access';
 import { NormalizedLogging, extractRequestContext } from '@/lib/normalized-logging';
 
 
@@ -51,169 +52,36 @@ export async function GET(
   }
 }
 
-export async function PUT(
-  request: NextRequest,
-  { params }: { params: Params }
-) {
+export async function PUT(request: NextRequest,{params}:{params:Params}) {
   try {
-    const access = await checkAccess({
-      requireAuth: true,
-    });
-
-    if (!access.hasAccess || !access.email) {
-      return new NextResponse('Unauthorized', { status: 401 });
+    const access=await checkAccess({requireAuth:true});
+    if(!access.hasAccess||!access.email)return new NextResponse('Unauthorized',{status:401});
+    const {env}=await getCloudflareContext({async:true}),db=env.DB,{id:mediaId}=await params;
+    const body=await request.json() as {tenants?:unknown};
+    if(!Array.isArray(body.tenants)||body.tenants.length>100||body.tenants.some(t=>typeof t!=='string'))return new NextResponse('Invalid tenants',{status:400});
+    const system=await isSystemAdmin(access.email,db);
+    const memberships=system
+      ? await db.prepare("SELECT Id AS TenantId,'admin' AS RoleId FROM Tenants").all<TenantUser>()
+      : await db.prepare('SELECT TenantId,RoleId FROM TenantUsers WHERE Email=?').bind(access.email).all<TenantUser>();
+    const roles=new Map(memberships.results.map(r=>[r.TenantId,r.RoleId]));
+    const tenants=[...new Set(body.tenants as string[])];
+    if(tenants.some(t=>!roles.has(t)))return new NextResponse('Tenant access denied',{status:403});
+    const media=await db.prepare('SELECT Id,UploadedBy FROM MediaFiles WHERE Id=?').bind(mediaId).first<{Id:string;UploadedBy:string}>();
+    if(!media)return new NextResponse('Media not found',{status:404});
+    const existing=(await db.prepare('SELECT DISTINCT TenantId FROM MediaAccess WHERE MediaId=?').bind(mediaId).all<{TenantId:string}>()).results.map(r=>r.TenantId);
+    if(!system&&media.UploadedBy!==access.email){
+      const authority=await Promise.all(existing.map(tenant=>isTenantAdminFor(access.email!,tenant)));
+      if(!existing.length||authority.some(allowed=>!allowed))return new NextResponse('Only the owner or administrators of all sharing tenants can change access',{status:403});
     }
-
-    const { env } = await getCloudflareContext({async: true});
-    const db = env.DB;
-    const { id: mediaId } = await params;
-
-    const body = await request.json() as AccessRequest;
-    const { tenants } = body;
-
-    if (!Array.isArray(tenants)) {
-      return new NextResponse('Tenants must be an array', { status: 400 });
-    }
-
-    // Skip tenant access check for system admins
-    const isAdmin = await isSystemAdmin(access.email, db);
-    
-    if (isAdmin) {
-      // For global admins, we need to create MediaAccess entries with the admin role
-      const mediaFile = await db.prepare(`
-        SELECT FileName FROM MediaFiles WHERE Id = ?
-      `).bind(mediaId).first<MediaFile>();
-
-      if (!mediaFile) {
-        return new NextResponse('Media file not found', { status: 404 });
-      }
-
-      // Remove all existing access
-      await db.prepare(`
-        DELETE FROM MediaAccess 
-        WHERE MediaId = ?
-      `).bind(mediaId).run();
-
-      // Add new access entries with admin role
-      for (const tenantId of tenants) {
-        await db.prepare(`
-          INSERT INTO MediaAccess (MediaId, TenantId, RoleId, AccessType, GrantedBy)
-          VALUES (?, ?, 'admin', 'view', ?)
-        `).bind(mediaId, tenantId, access.email).run();
-
-        // Log the access change using NormalizedLogging
-        const normalizedLogging = new NormalizedLogging(db);
-        const { ipAddress, userAgent } = extractRequestContext(request);
-        await normalizedLogging.logMediaOperations({
-          userEmail: 'system_admin',
-          tenantId,
-          activityType: 'grant_tenant_access',
-          accessType: 'write',
-          targetId: mediaId,
-          targetName: mediaFile.FileName,
-          ipAddress,
-          userAgent
-        });
-      }
-
-      return new NextResponse('Access updated successfully');
-    }
-
-    // For non-admin users, get their accessible tenants
-    const userTenants = await db.prepare(`
-      SELECT TenantId, RoleId 
-      FROM TenantUsers 
-      WHERE Email = ?
-    `).bind(access.email).all<TenantUser>();
-
-    if (!userTenants.results || userTenants.results.length === 0) {
-      return new NextResponse('User does not have access to any tenants', { status: 403 });
-    }
-
-    // Filter the requested tenants to only include those the user has access to
-    const accessibleTenants = new Set(userTenants.results.map(r => r.TenantId));
-    const filteredTenants = tenants.filter(tenantId => accessibleTenants.has(tenantId));
-
-    if (filteredTenants.length === 0) {
-      return new NextResponse('User does not have access to any of the specified tenants', { status: 403 });
-    }
-
-    // Create a map of tenant IDs to role IDs
-    const tenantRoleMap = new Map(
-      userTenants.results.map(r => [r.TenantId, r.RoleId])
-    );
-
-    // Get the media file details for logging
-    const mediaFile = await db.prepare(`
-      SELECT FileName FROM MediaFiles WHERE Id = ?
-    `).bind(mediaId).first<MediaFile>();
-
-    if (!mediaFile) {
-      return new NextResponse('Media file not found', { status: 404 });
-    }
-
-    // Get current tenant access for comparison
-    const currentAccess = await db.prepare(`
-      SELECT TenantId FROM MediaAccess WHERE MediaId = ?
-    `).bind(mediaId).all<{ TenantId: string }>();
-
-    const currentTenants = new Set(currentAccess.results.map(r => r.TenantId));
-    const newTenants = new Set(filteredTenants);
-
-    // Log deletions for tenants that are being removed
-    const normalizedLogging = new NormalizedLogging(db);
-    const { ipAddress, userAgent } = extractRequestContext(request);
-    for (const tenantId of currentTenants) {
-      if (!newTenants.has(tenantId)) {
-        await normalizedLogging.logMediaOperations({
-          userEmail: access.email,
-          tenantId,
-          activityType: 'remove_tenant_access',
-          accessType: 'delete',
-          targetId: mediaId,
-          targetName: mediaFile.FileName,
-          ipAddress,
-          userAgent
-        });
-      }
-    }
-
-    // Remove all existing access
-    await db.prepare(`
-      DELETE FROM MediaAccess 
-      WHERE MediaId = ?
-    `).bind(mediaId).run();
-
-    // Add new access entries with role IDs and log changes
-    for (const tenantId of filteredTenants) {
-      const roleId = tenantRoleMap.get(tenantId);
-      if (!roleId) {
-        throw new Error(`No role found for tenant ${tenantId}`);
-      }
-
-      await db.prepare(`
-        INSERT INTO MediaAccess (MediaId, TenantId, RoleId, AccessType, GrantedBy)
-        VALUES (?, ?, ?, 'view', ?)
-      `).bind(mediaId, tenantId, roleId, access.email).run();
-
-      // Log the access change - only log if this is a new tenant
-      if (!currentTenants.has(tenantId)) {
-        await normalizedLogging.logMediaOperations({
-          userEmail: access.email,
-          tenantId,
-          activityType: 'grant_tenant_access',
-          accessType: 'write',
-          targetId: mediaId,
-          targetName: mediaFile.FileName,
-          ipAddress,
-          userAgent
-        });
-      }
-    }
-
+    const previous=existing.filter(t=>roles.has(t));
+    if(!system&&!roles.size)return new NextResponse('Tenant access denied',{status:403});
+    const affected=[...new Set([...previous,...tenants])];
+    await db.batch([
+      // Preserve assignments outside the actor's permitted tenants.
+      db.prepare('DELETE FROM MediaAccess WHERE MediaId=? AND TenantId IN (SELECT value FROM json_each(?))').bind(mediaId,JSON.stringify([...roles.keys()])),
+      ...tenants.map(tenant=>db.prepare("INSERT INTO MediaAccess(MediaId,TenantId,RoleId,AccessType,GrantedBy) VALUES(?,?,?,'view',?)").bind(mediaId,tenant,roles.get(tenant)!,access.email)),
+      ...affected.map(tenant=>auditStatement(db,{actor:access.email!,tenant,category:'media_operations',action:'media_tenant_access_saved',target:mediaId,details:{previous:previous.includes(tenant)?'assigned':'unassigned',next:tenants.includes(tenant)?'assigned':'unassigned'}})),
+    ]);
     return new NextResponse('Access updated successfully');
-  } catch (error) {
-    console.error('Error updating tenant access:', error);
-    return new NextResponse('Internal server error', { status: 500 });
-  }
-} 
+  } catch(error){console.error('Error updating tenant access:',error);return new NextResponse('Internal Server Error',{status:500});}
+}

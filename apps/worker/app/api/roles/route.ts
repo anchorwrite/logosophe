@@ -1,3 +1,4 @@
+import {auditedMutation,auditStatement} from '@/lib/audit-log';
 import { auth } from '@/auth';
 import { getCloudflareContext } from '@opennextjs/cloudflare';
 import { NextResponse } from 'next/server';
@@ -69,10 +70,10 @@ export async function POST(request: Request) {
         if (!body.Id || !body.Name) {
           return new NextResponse('Missing required fields', { status: 400 });
         }
-        const result = await db.prepare(`
+        const result = await auditedMutation(db,db.prepare(`
           INSERT INTO Roles (Id, Name, Description)
           VALUES (?, ?, ?)
-        `).bind(body.Id, body.Name, body.Description || null).run();
+        `).bind(body.Id, body.Name, body.Description || null),{actor:session.user.email,category:'access_control',action:'role_created',target:body.Id!,details:{fields:['Name','Description']}});
         return NextResponse.json({ success: true, message: 'Role created successfully' });
       }
       case 'populate': {
@@ -88,11 +89,11 @@ export async function POST(request: Request) {
         if (!body.updateId || !body.Name) {
           return new NextResponse('Missing required fields', { status: 400 });
         }
-        const result = await db.prepare(`
+        const result = await auditedMutation(db,db.prepare(`
           UPDATE Roles 
           SET Name = ?, Description = ?
           WHERE Id = ?
-        `).bind(body.Name, body.Description || null, body.updateId).run();
+        `).bind(body.Name, body.Description || null, body.updateId),{actor:session.user.email,category:'access_control',action:'role_updated',target:body.updateId!,details:{fields:['Name','Description']}});
         return NextResponse.json({ success: true, message: 'Role updated successfully' });
       }
       case 'delete': {
@@ -108,16 +109,11 @@ export async function POST(request: Request) {
           return new NextResponse('Cannot delete role that is assigned to users', { status: 400 });
         }
 
-        // Delete role permissions first
-        await db.prepare(`
-          DELETE FROM RolePermissions WHERE RoleId = ?
-        `).bind(body.delId).run();
-
-        // Then delete the role
-        const result = await db.prepare(`
-          DELETE FROM Roles WHERE Id = ?
-        `).bind(body.delId).run();
-        
+        await db.batch([
+          db.prepare('DELETE FROM RolePermissions WHERE RoleId=?').bind(body.delId),
+          db.prepare('DELETE FROM Roles WHERE Id=?').bind(body.delId),
+          auditStatement(db,{actor:session.user.email,category:'access_control',action:'role_deleted',access:'delete',target:body.delId},true),
+        ]);
         return NextResponse.json({ success: true, message: 'Role deleted successfully' });
       }
       default:

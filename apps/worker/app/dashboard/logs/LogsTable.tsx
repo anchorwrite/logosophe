@@ -132,6 +132,13 @@ export function LogsTable() {
         };
     }, [logs]);
 
+    const [refreshRevision,setRefreshRevision]=useState(0);
+    useEffect(()=>{
+        const refresh=()=>{setRefreshRevision(value=>value+1);setPage(1);};
+        window.addEventListener('system-logs-changed',refresh);
+        return ()=>window.removeEventListener('system-logs-changed',refresh);
+    },[]);
+
     useEffect(() => {
         async function fetchLogs() {
             setIsLoading(true);
@@ -166,7 +173,7 @@ export function LogsTable() {
                     params.set('showArchived', 'true');
                 }
 
-                const response = await fetch(`/api/logs?${params.toString()}`);
+                const response = await fetch(`/api/logs?${params.toString()}`,{cache:'no-store'});
                 if (!response.ok) {
                     throw new Error('Failed to fetch logs');
                 }
@@ -182,7 +189,7 @@ export function LogsTable() {
         }
 
         fetchLogs();
-    }, [searchParams, page, pageSize, sortField, sortOrder, offset, startDate, endDate, columnFilters, showArchived]);
+    }, [searchParams, page, pageSize, sortField, sortOrder, offset, startDate, endDate, columnFilters, showArchived, refreshRevision]);
 
     const handleSort = (field: SortField) => {
         if (field === sortField) {
