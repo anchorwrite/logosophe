@@ -4,7 +4,7 @@ import {build} from 'esbuild';
 import {readFile,writeFile,mkdir,mkdtemp,rm} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {join} from 'node:path';
-const app="apps/worker/app", mobile=false, migration="packages/database/migrations/0040_test_browser_sessions.sql";
+const app="apps/worker/app", mobile=false, migration="packages/database/migrations/managed/0040_test_browser_sessions.sql";
 const sqlite=new DatabaseSync(':memory:');
 sqlite.exec(`PRAGMA foreign_keys=ON;
  CREATE TABLE user(id TEXT PRIMARY KEY,email TEXT UNIQUE,banned INTEGER DEFAULT 0);

@@ -1,3 +1,4 @@
+import {requireDashboardAccess} from '@/lib/dashboard-guard';
 import { Metadata } from "next";
 import DashboardAppBar from "./appbar";
 import { auth } from "@/auth";
@@ -22,10 +23,7 @@ export default async function DashboardLayout({
   children: React.ReactNode;
 }) {
   // Only admin and tenant users can access the dashboard
-  await handleAccessControl({
-    requireAuth: true,
-    allowedRoles: ['admin', 'tenant']
-  });
+  await requireDashboardAccess();
 
   return (
     <>

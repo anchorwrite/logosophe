@@ -1,3 +1,6 @@
+import {administeredTenantIds} from '@/lib/tenant-administration';
+import {beginSubscription} from '@/lib/subscription-email';
+import {dashboardWriteOrigin,DashboardError} from '@/lib/tenant-dashboard-api';
 import {auditStatement,recordAudit} from '@/lib/audit-log';
 import { subscriberRoleStatements } from '@/lib/subscriber-management';
 import { eraseSubscriber } from '@/lib/erase-account';
@@ -6,6 +9,12 @@ import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { auth } from "@/auth";
 import { isSystemAdmin } from "@/lib/access";
 
+
+async function canReadSubscriber(db:D1Database,actor:string,target:string){
+ if(actor===target||await isSystemAdmin(actor,db))return true;
+ const ids=await administeredTenantIds(db,actor);if(!ids.length)return false;
+ return !!await db.prepare('SELECT 1 FROM TenantUsers WHERE Email=? AND TenantId IN (SELECT value FROM json_each(?))').bind(target,JSON.stringify(ids)).first();
+}
 
 interface SubscriberRow {
   Id: string;
@@ -52,9 +61,8 @@ export async function POST(request: Request) {
         if (body.Id === '*') {
           // Check if user is admin or tenant admin
           const isGlobalAdmin = await isSystemAdmin(session.user.email, db);
-          const isTenantAdmin = !isGlobalAdmin && await db.prepare(`
-            SELECT 1 FROM Credentials WHERE Email = ? AND Role = 'tenant'
-          `).bind(session.user.email).first();
+          const managedTenantIds=isGlobalAdmin?[]:await administeredTenantIds(db,session.user.email);
+          const isTenantAdmin=managedTenantIds.length>0;
 
           if (!isGlobalAdmin && !isTenantAdmin) {
             return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -87,9 +95,8 @@ export async function POST(request: Request) {
             } else {
               // Tenant admin can only see subscribers from their tenant(s)
               const userTenants = await db.prepare(`
-                SELECT TenantId FROM TenantUsers 
-                WHERE Email = ? AND RoleId = 'tenant'
-              `).bind(session.user.email).all();
+                SELECT Id AS TenantId FROM Tenants WHERE Id IN (SELECT value FROM json_each(?))
+              `).bind(JSON.stringify(managedTenantIds)).all();
               
               if (!userTenants.results || userTenants.results.length === 0) {
                 return NextResponse.json({ error: "No tenant access found" }, { status: 403 });
@@ -127,38 +134,8 @@ export async function POST(request: Request) {
             return NextResponse.json({ error: "Error fetching subscribers" }, { status: 500 });
           }
         } else {
-          // Check if user is admin, tenant admin, or requesting their own record
-          const identifier = body.Id || body.email || body.Email;
-          const isUserAdmin = await isSystemAdmin(session.user.email, db);
-          const isUserTenantAdmin = !isUserAdmin && await db.prepare(`
-            SELECT 1 FROM Credentials WHERE Email = ? AND Role = 'tenant'
-          `).bind(session.user.email).first();
-          
-          if (!isUserAdmin && !isUserTenantAdmin && identifier !== session.user.email) {
-            return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-          }
-          
-          // If tenant admin is accessing someone else's record, verify they belong to the same tenant
-          if (isUserTenantAdmin && identifier !== session.user.email) {
-            const targetUserTenant = await db.prepare(`
-              SELECT tu.TenantId FROM TenantUsers tu
-              WHERE tu.Email = ?
-            `).bind(identifier).first();
-            
-            if (!targetUserTenant) {
-              return NextResponse.json({ error: "User not found in any tenant" }, { status: 404 });
-            }
-            
-            const userTenants = await db.prepare(`
-              SELECT TenantId FROM TenantUsers 
-              WHERE Email = ? AND RoleId = 'tenant'
-            `).bind(session.user.email).all();
-            
-            const userTenantIds = userTenants.results?.map(t => t.TenantId) || [];
-            if (!userTenantIds.includes(targetUserTenant.TenantId)) {
-              return NextResponse.json({ error: "Access denied to user from different tenant" }, { status: 403 });
-            }
-          }
+          const identifier=body.Id||body.email||body.Email;
+          if(typeof identifier!=='string'||!await canReadSubscriber(db,session.user.email,identifier))return NextResponse.json({error:'Forbidden'},{status:403});
           try {
             const subscriber = await db.prepare(`
               SELECT 
@@ -189,10 +166,7 @@ export async function POST(request: Request) {
       }
 
       case 'populate': {
-        if (!body.updateId) {
-          return NextResponse.json({ error: "Missing updateId" }, { status: 400 });
-        }
-        
+        if(typeof body.updateId!=='string'||!await canReadSubscriber(db,session.user.email,body.updateId))return NextResponse.json({error:'Forbidden'},{status:403});
         try {
           const subscriber = await db.prepare(`
             SELECT 
@@ -226,84 +200,10 @@ export async function POST(request: Request) {
       }
 
       case 'insert': {
-        // Check if user already exists (including inactive ones)
-        const existingSubscriber = await db.prepare(
-          'SELECT * FROM Subscribers WHERE Email = ?'
-        ).bind(body.Id).first();
-
-        if (existingSubscriber) {
-          // If subscriber exists and is active, they're already subscribed
-          if (existingSubscriber.Active) {
-            return NextResponse.json({ 
-              error: "already_subscriber",
-              message: "Already a subscriber" 
-            }, { status: 400 });
-          }
-          
-          // If subscriber exists but is inactive, allow them to resubscribe
-          // This will create a new verification email and update their record
-          // We'll continue with the normal flow below
-        }
-
-        // Validate provider
-        const allowedProviders = ['Resend', 'Google', 'Apple', 'LinkedIn', 'Microsoft'];
-        if (!body.provider || !allowedProviders.includes(body.provider)) {
-          return NextResponse.json(
-            { error: "Provider must be one of: Resend, Google, Apple, LinkedIn, Microsoft" }, 
-            { status: 400 }
-          );
-        }
-
-        // Check if user is admin or adding their own email
-        const isUserAdmin = await isSystemAdmin(session.user.email, db);
-        if (!isUserAdmin && body.Id !== session.user.email) {
-          return NextResponse.json({ error: "Only system admins can add other users' emails" }, { status: 401 });
-        }
-
-        if (existingSubscriber) {
-          // Update existing inactive subscriber record
-          await db.prepare(`
-            UPDATE Subscribers 
-            SET EmailVerified = NULL,
-                Name = ?,
-                Signin = CURRENT_TIMESTAMP,
-                Active = false,
-                Provider = ?,
-                UpdatedAt = CURRENT_TIMESTAMP
-            WHERE Email = ?
-          `).bind(
-            session.user.name || null,
-            body.provider,
-            body.Id
-          ).run();
-        } else {
-          // Create new subscriber record - INACTIVE until email verification
-          await db.prepare(`
-            INSERT INTO Subscribers (
-              Email,
-              EmailVerified,
-              Name,
-              Joined,
-              Signin,
-              Active,
-              Provider
-            ) VALUES (?, NULL, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, false, ?)
-          `).bind(
-            body.Id,
-            session.user.name || null,
-            body.provider
-          ).run();
-        }
-
-        await recordAudit(db,{actor:session.user.email,category:'user_management',action:'subscriber_enrollment_started',target:body.Id!});
-        // DON'T add subscriber role yet - wait until email verification
-        // The role will be added in the verify-email endpoint after successful verification
-
-        return NextResponse.json({ 
-          success: true,
-          action: existingSubscriber ? "reactivated" : "created",
-          message: existingSubscriber ? "Subscriber reactivated successfully" : "Subscriber created successfully"
-        });
+        if(!await dashboardWriteOrigin(request))return NextResponse.json({error:'Same-origin request required'},{status:403});
+        if(typeof body.Id!=='string'||(body.Id!==session.user.email&&!await isSystemAdmin(session.user.email,db)))return NextResponse.json({error:'Forbidden'},{status:403});
+        await beginSubscription(request,env,body.Id,session.user.name||'',typeof body.provider==='string'?body.provider:'OAuth',session.user.email);
+        return NextResponse.json({success:true,message:'Subscription pending verification'});
       }
 
       case 'update': {
@@ -423,6 +323,7 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: "Invalid operation" }, { status: 400 });
     }
   } catch (error) {
+    if(error instanceof DashboardError)return NextResponse.json({error:error.message},{status:error.status});
     console.error('Subscriber operation error:', error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
@@ -442,6 +343,7 @@ export async function GET(request: Request) {
 
     // If email is provided, return specific subscriber (including inactive ones for admin purposes)
     if (email) {
+      if(!await canReadSubscriber(db,session.user.email,email))return NextResponse.json({error:'Forbidden'},{status:403});
       const subscriber = await db.prepare(
         'SELECT * FROM Subscribers WHERE Email = ?'
       ).bind(email).first();
@@ -451,9 +353,8 @@ export async function GET(request: Request) {
 
     // If no email provided, check if user is admin or tenant admin
     const isGlobalAdmin = await isSystemAdmin(session.user.email, db);
-    const isTenantAdmin = !isGlobalAdmin && await db.prepare(`
-      SELECT 1 FROM Credentials WHERE Email = ? AND Role = 'tenant'
-    `).bind(session.user.email).first();
+    const managedTenantIds=isGlobalAdmin?[]:await administeredTenantIds(db,session.user.email);
+    const isTenantAdmin=managedTenantIds.length>0;
 
     if (!isGlobalAdmin && !isTenantAdmin) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -468,9 +369,8 @@ export async function GET(request: Request) {
     } else {
       // Tenant admin can only see subscribers from their tenant(s)
       const userTenants = await db.prepare(`
-        SELECT TenantId FROM TenantUsers 
-        WHERE Email = ? AND RoleId = 'tenant'
-      `).bind(session.user.email).all();
+        SELECT Id AS TenantId FROM Tenants WHERE Id IN (SELECT value FROM json_each(?))
+              `).bind(JSON.stringify(managedTenantIds)).all();
       
       if (!userTenants.results || userTenants.results.length === 0) {
         return NextResponse.json({ error: "No tenant access found" }, { status: 403 });
@@ -489,6 +389,7 @@ export async function GET(request: Request) {
       return NextResponse.json(subscribers.results || []);
     }
   } catch (error) {
+    if(error instanceof DashboardError)return NextResponse.json({error:error.message},{status:error.status});
     console.error('Subscriber fetch error:', error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }

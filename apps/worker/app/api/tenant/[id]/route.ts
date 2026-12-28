@@ -1,3 +1,4 @@
+import {dashboardResponse,dashboardJson,tenantDashboardApi,tenantFilter,DashboardError} from '@/lib/tenant-dashboard-api';
 import { NextRequest, NextResponse } from 'next/server';
 import { getCloudflareContext } from '@opennextjs/cloudflare';
 import { checkAccess } from "@/lib/access-control";
@@ -16,118 +17,24 @@ interface TenantUpdateRequest {
 type Params = Promise<{ id: string }>;
 
 // GET /api/tenant/[id] - Get tenant details
-export async function GET(
-  request: NextRequest,
-  { params }: { params: Params }
-) {
-  try {
-    const access = await checkAccess({
-      requireAuth: true,
-      allowedRoles: ['admin', 'tenant']
-    });
-
-    if (!access.hasAccess) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
-    const { env } = await getCloudflareContext({async: true});
-    const db = env.DB;
-    const { id } = await params;
-
-    // Check if user is a system admin
-    const isAdmin = access.email ? await isSystemAdmin(access.email, db) : false;
-
-    let tenant;
-    if (isAdmin) {
-      // System admins can access any tenant
-      tenant = await db.prepare(`
-        SELECT Id, Name, Description, CreatedAt, UpdatedAt
-        FROM Tenants
-        WHERE Id = ?
-      `).bind(id).first();
-    } else {
-      // Tenant users can only access tenants they belong to
-      tenant = await db.prepare(`
-        SELECT t.Id, t.Name, t.Description, t.CreatedAt, t.UpdatedAt
-        FROM Tenants t
-        JOIN TenantUsers tu ON t.Id = tu.TenantId
-        WHERE t.Id = ? AND tu.Email = ?
-      `).bind(id, access.email).first();
-    }
-
-    if (!tenant) {
-      return NextResponse.json({ error: 'Tenant not found' }, { status: 404 });
-    }
-
-    return NextResponse.json(tenant);
-  } catch (error) {
-    console.error('Error fetching tenant:', error);
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
-  }
-}
+export async function GET(request:Request,{params}:{params:Params}){return dashboardResponse(async()=>{
+ const {db,scope}=await tenantDashboardApi(request),{id}=await params;tenantFilter(scope,[id]);
+ const tenant=await db.prepare('SELECT * FROM Tenants WHERE Id=?').bind(id).first();if(!tenant)throw new DashboardError(404,'Tenant not found');return dashboardJson(tenant);
+});}
 
 // PUT /api/tenant/[id] - Update tenant
-export async function PUT(
-  request: NextRequest,
-  { params }: { params: Params }
-) {
-  const session = await auth();
-  if (!session?.user?.email) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
-
-  const { env } = await getCloudflareContext({async: true});
-  if (!await isSystemAdmin(session.user.email, env.DB)) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-  }
-
-  try {
-    const { id } = await params;
-    const { name, description } = await request.json() as TenantUpdateRequest;
-
-    // Check if tenant exists
-    const tenant = await env.DB.prepare(`
-      SELECT Id FROM Tenants WHERE Id = ?
-    `).bind(id).first();
-
-    if (!tenant) {
-      return NextResponse.json({ error: 'Tenant not found' }, { status: 404 });
-    }
-
-    // Update tenant
-    await env.DB.prepare(`
-      UPDATE Tenants 
-      SET Name = ?, Description = ?, UpdatedAt = datetime('now')
-      WHERE Id = ?
-    `).bind(name, description, id).run();
-
-    // Log the activity using NormalizedLogging
-    const normalizedLogging = new NormalizedLogging(env.DB);
-    const { ipAddress, userAgent } = extractRequestContext(request);
-    await normalizedLogging.logUserManagement({
-      userEmail: session.user.email,
-      tenantId: 'system',
-      activityType: 'update_tenant',
-      accessType: 'admin',
-      targetId: id,
-      targetName: name,
-      ipAddress,
-      userAgent,
-      metadata: {
-        email: session.user.email,
-        tenantId: id,
-        tenantName: name,
-        provider: 'credentials',
-        userId: session.user.id
-      }
-    });
-
-    return NextResponse.json({ success: true }, { status: 200 });
-  } catch (error) {
-    console.error('Error updating tenant:', error);
-    return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
-  }
-}
+export async function PUT(request:Request,{params}:{params:Params}){return dashboardResponse(async()=>{
+ const {db,scope,email}=await tenantDashboardApi(request),{id}=await params;
+ tenantFilter(scope,[id]);
+ const body=await request.json().catch(()=>null) as TenantUpdateRequest|null;
+ if(!body||typeof body.name!=='string'||!body.name.trim()||body.name.length>200||(body.description!==undefined&&(typeof body.description!=='string'||body.description.length>5000)))throw new DashboardError(400,'A tenant name and valid description are required');
+ const tenant=await db.prepare('SELECT Id FROM Tenants WHERE Id=?').bind(id).first();if(!tenant)throw new DashboardError(404,'Tenant not found');
+ await db.batch([
+  db.prepare('UPDATE Tenants SET Name=?,Description=?,UpdatedAt=CURRENT_TIMESTAMP WHERE Id=?').bind(body.name.trim(),body.description||null,id),
+  db.prepare('INSERT INTO SystemLogs(LogType,UserEmail,TenantId,ActivityType,AccessType,TargetId) VALUES(?,?,?,?,?,?)').bind('tenant_management',email,id,'update_tenant','write',id),
+ ]);
+ return dashboardJson({success:true});
+});}
 
 // DELETE /api/tenant/[id] - Delete tenant
 export async function DELETE(

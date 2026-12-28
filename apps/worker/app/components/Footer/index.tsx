@@ -3,7 +3,6 @@
 import React from "react";
 import { SvgIcon } from "@/common/SvgIcon";
 import { useTranslation } from "react-i18next";
-import { useRouter, usePathname } from "next/navigation";
 import { Box, Container, Flex, Text, Grid, Card, Select } from "@radix-ui/themes";
 import { locales } from '@/translation';
 import { useTheme } from "@/lib/theme-context";
@@ -11,26 +10,14 @@ import { SUPPORTED_LANGUAGES, SupportedLanguageCode } from '@/lib/languages';
 
 const Footer: React.FC = () => {
   const { t, i18n } = useTranslation('translations');
-  const router = useRouter();
-  const pathname = usePathname();
   const { language, setLanguage } = useTheme();
 
   const handleChange = (newLanguage: string) => {
-    // Update the persisted language preference
     setLanguage(newLanguage as SupportedLanguageCode);
-    
-    // Get the current path without the language prefix
-    const pathWithoutLang = pathname.split('/').slice(2).join('/');
-    // Construct the new path with the selected language
-    const newPath = `/${newLanguage}/${pathWithoutLang}`;
-    // Change the language in i18n
-    i18n.changeLanguage(newLanguage);
-    // Navigate to the new path
-    router.push(newPath);
   };
 
   // Use persisted language if available, otherwise fall back to pathname
-  const currentLang = language || pathname.split('/')[1] || 'en';
+  const currentLang = language;
 
   return (
     <Box style={{ 

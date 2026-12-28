@@ -25,7 +25,7 @@ export async function GET(
       SELECT r.Id, r.Name
       FROM Roles r
       JOIN UserRoles ur ON r.Id = ur.RoleId
-      JOIN TenantUsers tu ON ur.Email = tu.Email
+      JOIN TenantUsers tu ON ur.Email = tu.Email AND ur.TenantId=tu.TenantId
       WHERE ur.Email = ? AND tu.TenantId = ?
     `).bind(access.email, tenantId).all() as any;
 

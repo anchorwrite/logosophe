@@ -1,20 +1,10 @@
+import {tenantDashboardApi,tenantFilter as scopeFilter,DashboardError} from '@/lib/tenant-dashboard-api';
 import { NextRequest, NextResponse } from 'next/server';
-import { checkAccess } from '@/lib/access-control';
-import { isSystemAdmin } from '@/lib/access';
-import { getCloudflareContext } from '@opennextjs/cloudflare';
 
 
 export async function POST(request: NextRequest) {
   try {
-    const access = await checkAccess({
-      requireAuth: true,
-      allowedRoles: ['admin', 'tenant']
-    });
-
-    if (!access.hasAccess || !access.email) {
-      return NextResponse.json({ error: 'You do not have permission to generate reports' }, { status: 403 });
-    }
-
+    const context=await tenantDashboardApi(request);
     const body = await request.json() as {
       reportType: string;
       dateFrom: string;
@@ -45,41 +35,10 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Missing required report parameters' }, { status: 400 });
     }
 
-    const { env } = await getCloudflareContext({async: true});
-    const db = env.DB;
-
-    // Verify the user is actually a global admin or tenant admin
-    const isGlobalAdminVerified = await isSystemAdmin(userEmail, db);
-    const isTenantAdmin = !isGlobalAdminVerified && await db.prepare(`
-      SELECT 1 FROM Credentials WHERE Email = ? AND Role = 'tenant'
-    `).bind(userEmail).first();
-
-    if (!isGlobalAdminVerified && !isTenantAdmin) {
-      return NextResponse.json({ error: 'You do not have permission to generate reports' }, { status: 403 });
-    }
-
-    // Build tenant filter
-    let tenantFilter = '';
-    let tenantParams: string[] = [];
-    
-    if (tenantId) {
-      // If specific tenant is requested, verify access
-      if (!isGlobalAdminVerified) {
-        const hasAccess = accessibleTenants.includes(tenantId);
-        if (!hasAccess) {
-          return NextResponse.json({ error: 'You do not have access to the specified tenant' }, { status: 403 });
-        }
-      }
-      tenantFilter = 'AND w.TenantId = ?';
-      tenantParams = [tenantId];
-    } else if (!isGlobalAdminVerified) {
-      // Tenant admin without specific tenant - use accessible tenants
-      if (accessibleTenants.length > 0) {
-        tenantFilter = `AND w.TenantId IN (${accessibleTenants.map(() => '?').join(',')})`;
-        tenantParams = accessibleTenants;
-      }
-    }
-
+    const {db}=context;
+    const selection=scopeFilter(context.scope,tenantId?[tenantId]:[],'w.TenantId');
+    const tenantFilter=`AND ${selection.sql}`;
+    const tenantParams=selection.values;
     // Build status filter
     let statusFilter = '';
     if (status) {
@@ -112,21 +71,21 @@ export async function POST(request: NextRequest) {
           SELECT 
             w.Id,
             w.Title,
-            w.Description,
+            NULL AS Description,
             w.Status,
             w.InitiatorEmail,
-            w.InitiatorRole,
+            NULL AS InitiatorRole,
             w.CreatedAt,
             w.UpdatedAt,
             t.Name as TenantName,
-            COUNT(DISTINCT wp.Email) as ParticipantCount,
+            COUNT(DISTINCT wp.ParticipantEmail) as ParticipantCount,
             COUNT(DISTINCT wm.Id) as MessageCount
           FROM Workflows w
           LEFT JOIN Tenants t ON w.TenantId = t.Id
           LEFT JOIN WorkflowParticipants wp ON w.Id = wp.WorkflowId
           LEFT JOIN WorkflowMessages wm ON w.Id = wm.WorkflowId
           WHERE w.CreatedAt >= ? AND w.CreatedAt <= ? ${tenantFilter} ${statusFilter}
-          GROUP BY w.Id, w.Title, w.Description, w.Status, w.InitiatorEmail, w.InitiatorRole, w.CreatedAt, w.UpdatedAt, t.Name
+          GROUP BY w.Id, w.Title, w.Status, w.InitiatorEmail, w.CreatedAt, w.UpdatedAt, t.Name
           ORDER BY w.CreatedAt DESC
         `;
         break;
@@ -147,7 +106,7 @@ export async function POST(request: NextRequest) {
               w.Status,
               w.CreatedAt,
               w.UpdatedAt,
-              COUNT(DISTINCT wp.Email) as participant_count,
+              COUNT(DISTINCT wp.ParticipantEmail) as participant_count,
               COUNT(DISTINCT wm.Id) as message_count
             FROM Workflows w
             LEFT JOIN WorkflowParticipants wp ON w.Id = wp.WorkflowId
@@ -176,7 +135,7 @@ export async function POST(request: NextRequest) {
       case 'participants':
         query = `
           SELECT 
-            wp.Email,
+            wp.ParticipantEmail,
             wp.Role,
             COUNT(DISTINCT w.Id) as workflowCount,
             AVG(participant_count) as avgParticipantsPerWorkflow,
@@ -186,7 +145,7 @@ export async function POST(request: NextRequest) {
           LEFT JOIN (
             SELECT 
               w.Id,
-              COUNT(DISTINCT wp2.Email) as participant_count,
+              COUNT(DISTINCT wp2.ParticipantEmail) as participant_count,
               COUNT(DISTINCT wm.Id) as message_count
             FROM Workflows w
             LEFT JOIN WorkflowParticipants wp2 ON w.Id = wp2.WorkflowId
@@ -195,7 +154,7 @@ export async function POST(request: NextRequest) {
             GROUP BY w.Id
           ) stats ON w.Id = stats.Id
           WHERE w.CreatedAt >= ? AND w.CreatedAt <= ? ${tenantFilter} ${statusFilter}
-          GROUP BY wp.Email, wp.Role
+          GROUP BY wp.ParticipantEmail, wp.Role
           ORDER BY workflowCount DESC
         `;
         // Add duplicate parameters for the subquery
@@ -237,7 +196,7 @@ export async function POST(request: NextRequest) {
             ...reportData.map(row => 
               headers.map(header => {
                 const value = row[header as keyof typeof row];
-                return typeof value === 'string' ? `"${value.replace(/"/g, '""')}"` : value;
+                return typeof value === 'string' ? `"${(/^[\s]*[=+@-]/.test(value)?"'"+value:value).replace(/"/g, '""')}"` : value;
               }).join(',')
             )
           ];
@@ -270,6 +229,7 @@ export async function POST(request: NextRequest) {
     });
 
   } catch (error) {
+    if(error instanceof DashboardError)return NextResponse.json({error:error.message},{status:error.status});
     console.error('Dashboard workflow reports error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }

@@ -1,3 +1,4 @@
+import {administeredTenantIds} from './tenant-administration';
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { auth } from "@/auth";
 import { D1Database } from '@cloudflare/workers-types';
@@ -40,60 +41,17 @@ export async function isSystemAdmin(email: string, db: D1Database): Promise<bool
 /**
  * Check if a user is a tenant admin (either in Credentials or TenantUsers table)
  */
-export async function isTenantAdmin(email: string, db: D1Database): Promise<boolean> {
-  // Check if user is a Credentials tenant admin
-  const credentialsUser = await db.prepare(`
-    SELECT 1 FROM Credentials WHERE Email = ? AND Role = 'tenant'
-  `).bind(email).first();
-  
-  if (credentialsUser) {
-    return true;
-  }
-  
-  // Check if user is a TenantUsers tenant admin
-  const tenantUser = await db.prepare(`
-    SELECT 1 FROM TenantUsers WHERE Email = ? AND RoleId = 'tenant'
-  `).bind(email).first();
-  
-  return !!tenantUser;
+export async function isTenantAdmin(email:string,db:D1Database):Promise<boolean>{
+ return (await administeredTenantIds(db,email)).length>0;
 }
 
 /**
  * Check if a user is a tenant admin for a specific tenant
  */
-export async function isTenantAdminFor(email: string, tenantId: string): Promise<boolean> {
-  const { env } = await getCloudflareContext({async: true});
-  const db = env.DB;
-  
-  // System admins are admins of all tenants
-  if (await isSystemAdmin(email, db)) {
-    return true;
-  }
-
-  // Check if user is a Credentials tenant admin and belongs to the tenant
-  const credentialsTenantAdmin = await db.prepare(`
-    SELECT 1 FROM TenantUsers tu
-    JOIN Credentials c ON tu.Email = c.Email
-    WHERE tu.Email = ? 
-    AND tu.TenantId = ?
-    AND c.Role = 'tenant'
-    LIMIT 1
-  `).bind(email, tenantId).first();
-
-  if (credentialsTenantAdmin) {
-    return true;
-  }
-
-  // Check if user is a TenantUsers tenant admin for this specific tenant
-  const tenantUserAdmin = await db.prepare(`
-    SELECT 1 FROM TenantUsers 
-    WHERE Email = ? 
-    AND TenantId = ?
-    AND RoleId = 'tenant'
-    LIMIT 1
-  `).bind(email, tenantId).first();
-
-  return !!tenantUserAdmin;
+export async function isTenantAdminFor(email:string,tenantId:string,database?:D1Database):Promise<boolean>{
+ const db=database??(await getCloudflareContext({async:true})).env.DB;
+ if(await isSystemAdmin(email,db))return true;
+ return (await administeredTenantIds(db,email)).includes(tenantId);
 }
 
 /**
@@ -123,8 +81,8 @@ export async function hasPermission(
     SELECT r.Id, r.Name
     FROM Roles r
     JOIN UserRoles ur ON r.Id = ur.RoleId
-    WHERE ur.Email = ?
-  `).bind(email).all() as D1Result<Role>;
+    WHERE ur.Email = ? AND ur.TenantId = ?
+  `).bind(email,tenantId).all() as D1Result<Role>;
 
   if (!userRoles.results?.length) return false;
 

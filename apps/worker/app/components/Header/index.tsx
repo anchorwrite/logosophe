@@ -16,6 +16,9 @@ const Header: React.FC = () => {
   const router = useRouter();
   const { data: session, isPending: status_isPending } = authClient.useSession();
   const status = status_isPending ? 'loading' : session ? 'authenticated' : 'unauthenticated';
+  const [capabilities,setCapabilities]=useState({dashboard:false,harbor:false});
+  useEffect(()=>{let active=true;setCapabilities({dashboard:false,harbor:false});if(session?.user?.email){void fetch('/api/dashboard/access',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(value=>{if(active&&value){const data=value as {dashboard?:unknown;harbor?:unknown};setCapabilities({dashboard:data.dashboard===true,harbor:data.harbor===true});}}).catch(()=>{});}return()=>{active=false;};},[session?.user?.email]);
+
   const [isOpen, setIsOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
@@ -66,6 +69,7 @@ const Header: React.FC = () => {
     const isAuthenticated = status === 'authenticated' && session?.user;
     
     return [
+      ...(isAuthenticated&&capabilities.dashboard&&capabilities.harbor?[{key:"tenantDashboard",label:"Dashboard",onClick:()=>router.push("/dashboard")}]:[]),
       {
         key: "readers",
         label: i18n.isInitialized ? t("For Readers") : "For Readers",
@@ -86,7 +90,7 @@ const Header: React.FC = () => {
         label: isAuthenticated
           ? (() => {
               // Check user role to determine what to show
-              if (session.user.role === 'admin' || session.user.role === 'tenant') {
+              if (capabilities.dashboard&&!capabilities.harbor) {
                 // Credentials users see "Dashboard"
                 return i18n.isInitialized ? t("dashboard") : "Dashboard";
               } else {
@@ -97,10 +101,10 @@ const Header: React.FC = () => {
           : (i18n.isInitialized ? t("Sign In") : "Sign In"),
         onClick: () => {
           if (isAuthenticated) {
-            if (session.user.role === 'admin' || session.user.role === 'tenant') {
+            if (capabilities.dashboard&&!capabilities.harbor) {
               // Credentials users go to dashboard
               router.push("/dashboard");
-            } else if (session.user.role === 'subscriber') {
+            } else if (capabilities.harbor) {
               // Subscribers go to harbor
               const currentLang = window.location.pathname.split('/')[1] || 'en';
               router.push(`/${currentLang}/harbor`);

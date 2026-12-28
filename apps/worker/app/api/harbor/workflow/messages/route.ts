@@ -1,3 +1,7 @@
+import {assertWorkflowMedia} from '@/lib/workflow-media';
+import {tenantContentIds} from '@/lib/tenant-content-access';
+import {isTenantAdminFor} from '@/lib/access';
+import {dashboardWriteOrigin} from '@/lib/tenant-dashboard-api';
 import { NextRequest, NextResponse } from 'next/server';
 import { checkAccess } from '@/lib/access-control';
 import { getCloudflareContext } from '@opennextjs/cloudflare';
@@ -32,6 +36,10 @@ export async function POST(request: NextRequest) {
     // Get database context
     const { env } = await getCloudflareContext({async: true});
     const db = env.DB;
+    const enabled=await db.prepare("SELECT Value FROM SystemSettings WHERE Key='workflow_enabled'").first<{Value:string}>();
+    if(enabled?.Value!=='true')return NextResponse.json({error:'Workflow system is disabled'},{status:409});
+    if(!await dashboardWriteOrigin(request))return NextResponse.json({error:'Same-origin request required'},{status:403});
+    if(!(await tenantContentIds(db,access.email)).includes(tenantId)||!await db.prepare('SELECT 1 FROM Workflows WHERE Id=? AND TenantId=?').bind(workflowId,tenantId).first())return NextResponse.json({error:'Access denied to workflow tenant'},{status:403});
 
     // Check if user is system admin (Credentials table with admin role)
     const isAdmin = await isSystemAdmin(access.email, db);
@@ -41,9 +49,7 @@ export async function POST(request: NextRequest) {
       // Continue with message sending
     } else {
       // Check if user is a tenant admin (Credentials table with tenant role)
-      const tenantAdminCheck = await db.prepare(`
-        SELECT 1 FROM Credentials WHERE Email = ? AND Role = 'tenant'
-      `).bind(access.email).first();
+      const tenantAdminCheck=await isTenantAdminFor(access.email,tenantId,db);
 
       if (tenantAdminCheck) {
         // Tenant admins have full access within their assigned tenants
@@ -134,6 +140,12 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if(requestData.mediaFileIds!==undefined){
+      if(!Array.isArray(requestData.mediaFileIds)||requestData.mediaFileIds.length>20||requestData.mediaFileIds.some(id=>!Number.isSafeInteger(id)||id<1))return NextResponse.json({error:'Invalid attachments'},{status:400});
+      for(const mediaId of requestData.mediaFileIds){
+        try{await assertWorkflowMedia(db,access.email,tenantId,mediaId,isAdmin||await isTenantAdminFor(access.email,tenantId,db));}catch{return NextResponse.json({error:'Attachment access denied'},{status:403});}
+      }
+    }
     const messageId = crypto.randomUUID();
     const createdAt = new Date().toISOString();
 

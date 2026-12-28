@@ -1,43 +1,15 @@
+import {tenantDashboardApi,DashboardError} from '@/lib/tenant-dashboard-api';
+import {workflowSelection} from '@/lib/dashboard-workflow';
 import { NextRequest, NextResponse } from 'next/server';
-import { checkAccess } from '@/lib/access-control';
-import { isSystemAdmin } from '@/lib/access';
-import { getCloudflareContext } from '@opennextjs/cloudflare';
+
 
 
 export async function GET(request: NextRequest) {
   try {
-    const access = await checkAccess({
-      requireAuth: true,
-      allowedRoles: ['admin', 'tenant']
-    });
-
-    if (!access.hasAccess || !access.email) {
-      return NextResponse.json({ error: 'You do not have permission to view workflow analytics' }, { status: 403 });
-    }
-
-    const { searchParams } = new URL(request.url);
-    const userEmail = searchParams.get('userEmail');
-    const isGlobalAdminParam = searchParams.get('isGlobalAdmin');
-    const tenantIdsParam = searchParams.get('tenantIds');
-    const timeRange = searchParams.get('timeRange') || '30d';
-
-    if (!userEmail) {
-      return NextResponse.json({ error: 'User email is required' }, { status: 400 });
-    }
-
-    const { env } = await getCloudflareContext({async: true});
-    const db = env.DB;
-
-    // Verify the user is actually a global admin or tenant admin
-    const isGlobalAdmin = await isSystemAdmin(userEmail, db);
-    const isTenantAdmin = !isGlobalAdmin && await db.prepare(`
-      SELECT 1 FROM Credentials WHERE Email = ? AND Role = 'tenant'
-    `).bind(userEmail).first();
-
-    if (!isGlobalAdmin && !isTenantAdmin) {
-      return NextResponse.json({ error: 'You do not have permission to view workflow analytics' }, { status: 403 });
-    }
-
+    const context=await tenantDashboardApi(request);
+    const {db}=context;
+    const {searchParams}=new URL(request.url);
+    const timeRange=searchParams.get('timeRange')||'30d';
     // Calculate date range based on timeRange parameter
     const now = new Date();
     let startDate: Date;
@@ -61,15 +33,9 @@ export async function GET(request: NextRequest) {
 
     const startDateStr = startDate.toISOString();
 
-    // Build tenant filter
-    let tenantFilter = '';
-    let tenantParams: string[] = [];
-    
-    if (!isGlobalAdmin && tenantIdsParam) {
-      const tenantIds = tenantIdsParam.split(',');
-      tenantFilter = `AND w.TenantId IN (${tenantIds.map(() => '?').join(',')})`;
-      tenantParams = tenantIds;
-    }
+    const selection=workflowSelection(context,request);
+    const tenantFilter=`AND ${selection.sql}`;
+    const tenantParams=selection.values;
 
     // Get basic metrics
     const basicMetricsQuery = `
@@ -213,6 +179,7 @@ export async function GET(request: NextRequest) {
     });
 
   } catch (error) {
+    if(error instanceof DashboardError)return NextResponse.json({error:error.message},{status:error.status});
     console.error('Dashboard workflow analytics error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }

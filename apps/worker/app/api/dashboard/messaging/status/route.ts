@@ -1,3 +1,4 @@
+import {administeredTenantIds} from '@/lib/tenant-administration';
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/auth';
 import { getCloudflareContext } from '@opennextjs/cloudflare';
@@ -25,13 +26,8 @@ export async function GET(request: NextRequest) {
     const isAdmin = await isSystemAdmin(session.user.email, db);
     if (!isAdmin) {
       // Check if user is a tenant admin for any accessible tenants
-      const accessibleTenants = await db.prepare(`
-        SELECT DISTINCT tu.TenantId 
-        FROM TenantUsers tu 
-        WHERE tu.Email = ? AND tu.RoleId = 'tenant'
-      `).bind(session.user.email).all() as { results: { TenantId: string }[] };
-
-      if (accessibleTenants.results.length === 0) {
+      const accessibleTenants=await administeredTenantIds(db,session.user.email);
+      if (accessibleTenants.length === 0) {
         return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
       }
     }

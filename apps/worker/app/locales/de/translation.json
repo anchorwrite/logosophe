@@ -1115,7 +1115,10 @@
     "goHome": "Zur Startseite",
     "goToHarbor": "Zu Hafen",
     "invalidToken": "Dieser Bestätigungslink ist ungültig oder abgelaufen. Bitte fordere eine neue Bestätigungs-E-Mail an.",
-    "alreadyVerifiedMessage": "Diese E-Mail wurde schon bestätigt."
+    "alreadyVerifiedMessage": "Diese E-Mail wurde schon bestätigt.",
+    "successMessage": "Deine E-Mail-Adresse wurde erfolgreich bestätigt.",
+    "failedMessage": "Deine E-Mail-Adresse konnte nicht bestätigt werden. Bitte versuche es später erneut.",
+    "networkError": "Der Bestätigungsdienst konnte nicht erreicht werden. Bitte versuche es später erneut."
   },
   "emails": {
     "verification": {

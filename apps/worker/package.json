@@ -1,14 +1,16 @@
 {
   "name": "worker",
   "scripts": {
-    "dev": "next dev -p 3001",
+    "dev": "yarn db:migrate && next dev -p 3001",
     "build": "next build",
     "test:unit": "node --experimental-strip-types --test app/lib/tenant-membership.test.ts app/lib/safe-redirect.test.ts && node scripts/test-subscriber-management.mjs && node scripts/test-user-management-activity.mjs && node scripts/test-user-session-summary.mjs && cd ../.. && node scripts/test-admin-logout.mjs",
     "start": "next start",
     "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview --port 8789",
     "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
     "upload": "opennextjs-cloudflare build && opennextjs-cloudflare upload",
-    "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts"
+    "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts",
+    "db:migrate": "wrangler d1 migrations apply logosophe --local --config wrangler.jsonc",
+    "db:migrations:list": "wrangler d1 migrations list logosophe --local --config wrangler.jsonc"
   },
   "dependencies": {
     "@formatjs/intl-localematcher": "^0.6.1",

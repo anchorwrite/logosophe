@@ -1,3 +1,4 @@
+import {administeredTenantIds} from './tenant-administration';
 import { auth } from '@/auth';
 import { redirect } from 'next/navigation';
 import { getUserRole, getDB } from './request-context';
@@ -71,16 +72,11 @@ export async function checkAccess(options: AccessControlOptions): Promise<Access
       return { hasAccess: true, role: 'admin', email };
     }
 
-    // Check if user is a tenant admin in any tenant
-    const credentialsUser = await db.prepare(
-      'SELECT Role FROM Credentials WHERE Email = ?'
-    ).bind(email).first();
-
-    if (credentialsUser?.Role === 'tenant') {
-      const result = { hasAccess: true, role: credentialsUser.Role as UserRole, email };
-      return result;
+    const managed=await administeredTenantIds(db,email);
+    if(managed.length && (!options.allowedRoles||options.allowedRoles.includes('tenant'))){
+      return {hasAccess:true,role:'tenant',email};
     }
-
+    if(options.allowedRoles?.every(r=>r==='admin'||r==='tenant'))return {hasAccess:false,role:null,email};
     // Check if user exists in TenantUsers
     const tenantUserCheck = await db.prepare(
       'SELECT 1 FROM TenantUsers WHERE Email = ?'
@@ -108,7 +104,7 @@ export async function checkAccess(options: AccessControlOptions): Promise<Access
 
     // Check all roles - user has access if any role is allowed
     if (roleResults.length > 0) {
-      const roles = roleResults.map(r => r.Id.toLowerCase() as UserRole);
+      const roles = roleResults.map(r => r.Id.toLowerCase() as UserRole).filter(r=>r!=='admin'&&r!=='tenant');
       
       // If no specific roles are required, grant access with the first role
       if (!options.allowedRoles) {

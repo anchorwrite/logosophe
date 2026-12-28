@@ -138,7 +138,7 @@ export async function GET(
     return Response.json({
       content: publishedContent,
       media: mediaFile,
-      mediaUrl: `${process.env.CLOUDFLARE_WORKER_URL}/api/media/${publishedContent.MediaId}/download`,
+      mediaUrl: new URL(`/api/media/${publishedContent.MediaId}/download`,request.url).href,
       publishingSettings
     });
 

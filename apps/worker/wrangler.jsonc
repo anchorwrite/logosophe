@@ -35,6 +35,7 @@
       "binding": "DB",
       "database_name": "logosophe",
       "database_id": "fd7b2b89-eedd-4111-ba68-fdb05cdf2995",
+      "migrations_dir": "../../packages/database/migrations/managed",
     },
   ],
 

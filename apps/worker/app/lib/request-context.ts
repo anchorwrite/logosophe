@@ -1,3 +1,4 @@
+import {isSystemAdmin,isTenantAdmin} from './access';
 import { getCloudflareContext } from '@opennextjs/cloudflare';
 
 interface RequestContext {
@@ -12,32 +13,9 @@ export async function getDB(): Promise<D1Database> {
   return (await getCloudflareContext({async: true})).env.DB;
 }
 
-export async function isAdmin(email: string): Promise<boolean> {
-  const db = await getDB();
-  // First check Credentials table for administrative users
-  const adminCredential = await db.prepare(
-    'SELECT 1 FROM Credentials WHERE Email = ?'
-  ).bind(email).first();
-  
-  if (adminCredential) {
-    return true;
-  }
+export async function isAdmin(email:string):Promise<boolean>{return isSystemAdmin(email,await getDB());}
 
-  // Then check UserRoles for admin role
-  const adminRole = await db.prepare(
-    'SELECT 1 FROM UserRoles ur JOIN Roles r ON ur.RoleId = r.Id WHERE ur.Email = ? AND r.Name = ?'
-  ).bind(email, 'admin').first();
-  
-  return !!adminRole;
-}
-
-export async function isTenant(email: string): Promise<boolean> {
-  const db = await getDB();
-  const result = await db.prepare(
-    'SELECT 1 FROM UserRoles ur JOIN Roles r ON ur.RoleId = r.Id WHERE ur.Email = ? AND r.Name = ?'
-  ).bind(email, 'tenant').first();
-  return !!result;
-}
+export async function isTenant(email:string):Promise<boolean>{return isTenantAdmin(email,await getDB());}
 
 export async function getUserRole(email: string): Promise<string | null> {
   const db = await getDB();
