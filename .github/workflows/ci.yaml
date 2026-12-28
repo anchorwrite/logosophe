@@ -55,5 +55,8 @@ jobs:
           node scripts/test-subscription-safety.mjs
           node scripts/test-d1-query-result.mjs
 
+      - name: Local development migration startup
+        run: node scripts/test-dev-migrations.mjs
+
       - name: Build
         run: yarn build

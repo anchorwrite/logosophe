@@ -11,7 +11,7 @@ sql.exec(`ALTER TABLE Subscribers ADD COLUMN VerificationToken TEXT;ALTER TABLE 
  INSERT INTO Subscribers(Email,Name,Active,EmailVerified) VALUES('unrelated@example.test','Unrelated',1,'2026-01-01');
  INSERT INTO "user"(id,email,name,role) VALUES('one','person@example.test','<b>Person</b>','admin');
  INSERT INTO TenantUsers(TenantId,Email,RoleId) VALUES('one','person@example.test','author');
-`);sql.exec(await readFile('../../packages/database/migrations/0041_subscription_email_state.sql','utf8'));sql.exec('PRAGMA foreign_keys=ON');
+`);sql.exec(await readFile('../../packages/database/migrations/managed/0041_subscription_email_state.sql','utf8'));sql.exec('PRAGMA foreign_keys=ON');
 function stmt(query,args=[]){return{bind(...values){return stmt(query,values)},async first(){return sql.prepare(query).get(...args)??null},async all(){const s=sql.prepare(query),rows=s.all(...args);return{results:rows,meta:{changes:sql.prepare('SELECT changes() n').get().n}}},async run(){const s=sql.prepare(query);const results=s.columns().length?s.all(...args):[];const changes=s.columns().length?sql.prepare('SELECT changes() n').get().n:Number(s.run(...args).changes);return{results,meta:{changes}}}};}
 const db={prepare:q=>stmt(q),async batch(statements){sql.exec('BEGIN');try{const result=[];for(const s of statements)result.push(await s.run());sql.exec('COMMIT');return result;}catch(e){sql.exec('ROLLBACK');throw e;}}};
 const f=globalThis.subscriptionFixture={db,email:'person@example.test'};

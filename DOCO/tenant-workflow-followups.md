@@ -30,12 +30,14 @@ Keep this PR open for review. Do not merge or deploy until authorized. Existing 
 
 Verification looks up only the presented, unexpired proof and rejects unknown/expired/used links without searching unrelated subscribers. Activation, subscriber-role reconciliation and audit are atomic, preserve existing elevated roles and memberships, and reject blocked accounts. Resends require the subscriber's own authenticated session or a system administrator, enforce same-origin requests and a cooldown, and reuse a valid proof. The initial selected language and trusted application origin are captured for verification and welcome mail. Welcome delivery has a durable claim to prevent duplicate sends.
 
-New additive schema: `packages/database/migrations/0041_subscription_email_state.sql`. The deployment workflow applies it after the recovery bookmark and before deploying code. This PR has not applied it to any live database. Before testing in your existing regular local database, run from the repository root:
+New additive schema: `packages/database/migrations/managed/0041_subscription_email_state.sql`. The deployment workflow applies it after the recovery bookmark and before deploying code. No production migration has been applied by this PR.
 
-```sh
-yarn wrangler d1 execute logosophe --local --config apps/worker/wrangler.jsonc --file packages/database/migrations/0041_subscription_email_state.sql
-```
+From the repository root, run `yarn dev` as usual. The worker workspace first runs `yarn db:migrate` against its existing local D1 state, then starts Next.js on port 3001. The same sequence runs with `yarn workspace worker dev` or `yarn dev` from `apps/worker`. Wrangler lists pending changes and records successful applications in `d1_migrations`, so later restarts skip applied migrations. A migration failure prevents the dev server from starting. Wrangler's normal local confirmation prompt may appear when changes are pending.
 
-Then restart the regular development server and test subscription with your own account. The focused automated check is `node scripts/test-subscription-safety.mjs` from `apps/worker`.
+`yarn db:migrate` applies pending local migrations separately, and `yarn db:migrations:list` lists them. The target is explicitly `--local`; these commands do not deploy or migrate production. They use the same `apps/worker/.wrangler/state` database as Next.js's existing Cloudflare development integration.
+
+The managed directory begins with additive migrations 0040 and 0041. It deliberately excludes the historical SQL files in the parent directory, including table-drop and alternate-baseline scripts. Add future forward migrations to the managed directory. This assumes the existing Logosophe local database; it does not replay the old baseline or create a disposable database. Existing manually applied 0040/0041 schemas are safe to adopt because both scripts use `IF NOT EXISTS`; actual successful applications are then recorded by Wrangler.
+
+The focused automated check is `node scripts/test-subscription-safety.mjs` from `apps/worker`. `node scripts/test-dev-migrations.mjs` from the repository root verifies the real Yarn startup chain using fake local executables and in-memory SQLite; it starts no server and creates no D1 resource.
 
 The account owner has completed the Forge transition; [Resend Forge](./RESEND_FORGE.md) retains the configuration guidance and records completion. The obsolete email Worker and URL secret remain retired, and the shared Logosophe D1 is retained.

@@ -2,6 +2,15 @@
 
 This directory contains database migrations for the Logosophe project.
 
+## Current development migration flow
+
+`yarn dev` automatically runs pending local migrations before starting Next.js. Use `yarn db:migrate` or `yarn db:migrations:list` from the repository root for separate local commands. The worker workspace exposes the same commands.
+
+New forward migrations belong in `managed/`, which Wrangler tracks in the existing local `d1_migrations` table. It starts with additive migrations 0040 and 0041; already-present schema objects are safe to adopt. The older SQL files below remain historical/manual references, including destructive and alternate-baseline operations, and are not replayed by dev startup. No legacy migration receipts are invented.
+
+These commands target only the existing local database. Production continues using the explicit, reviewed deployment steps; running `yarn dev` never applies remote migrations or deploys.
+
+
 ## Migration Files
 
 ### 001-initial-schema.sql
