@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import type {RetentionResult} from '@/lib/log-retention';
 import { 
     Card, 
     Box, 
@@ -26,7 +27,7 @@ interface LogStats {
     activeLogs: number;
     archivedLogs: number;
     oldestLog: string | null;
-    newestLog: null;
+    newestLog: string | null;
 }
 
 interface RetentionSettings {
@@ -41,6 +42,7 @@ export function LogRetentionManager() {
     const [settings, setSettings] = useState<RetentionSettings | null>(null);
     const [isLoading, setIsLoading] = useState(true);
     const [isUpdating, setIsUpdating] = useState(false);
+    const [isArchiving,setIsArchiving]=useState(false);
     const [error, setError] = useState<string | null>(null);
     const [success, setSuccess] = useState<string | null>(null);
     const [showHardDeleteDialog, setShowHardDeleteDialog] = useState(false);
@@ -52,8 +54,8 @@ export function LogRetentionManager() {
     const fetchData = async () => {
         try {
             const [statsResponse, settingsResponse] = await Promise.all([
-                fetch('/api/logs/stats'),
-                fetch('/api/logs/settings')
+                fetch('/api/logs/stats',{cache:'no-store'}),
+                fetch('/api/logs/settings',{cache:'no-store'})
             ]);
 
             if (statsResponse.ok) {
@@ -62,8 +64,8 @@ export function LogRetentionManager() {
             }
 
             if (settingsResponse.ok) {
-                const settingsData = await settingsResponse.json() as RetentionSettings;
-                setSettings(settingsData);
+                const settingsData = await settingsResponse.json() as Partial<RetentionSettings>;
+                setSettings({log_retention_days:'90',log_archive_enabled:'true',log_hard_delete_delay:'7',log_archive_cron_schedule:'0 15 * * *',...settingsData});
             }
         } catch (err) {
             setError('Failed to fetch data');
@@ -133,7 +135,8 @@ export function LogRetentionManager() {
                 const result = await response.json() as { deleted: number; errors: number };
                 setSuccess(`Successfully deleted ${result.deleted} archived logs`);
                 setShowHardDeleteDialog(false);
-                fetchData(); // Refresh stats
+                await fetchData();
+                window.dispatchEvent(new Event('system-logs-changed'));
                 setTimeout(() => setSuccess(null), 5000);
             } else {
                 throw new Error('Failed to hard delete archived logs');
@@ -144,21 +147,16 @@ export function LogRetentionManager() {
     };
 
     const manualArchive = async () => {
+        setIsArchiving(true);setError(null);setSuccess(null);
         try {
-            const response = await fetch('/api/logs/archive-now', {
-                method: 'POST'
-            });
-
-            if (response.ok) {
-                const result = await response.json() as { processed: number };
-                setSuccess(`Successfully triggered archive job. Processed ${result.processed} logs.`);
-                setTimeout(() => setSuccess(null), 5000);
-            } else {
-                throw new Error('Failed to trigger archive job');
-            }
-        } catch (err) {
-            setError(err instanceof Error ? err.message : 'Failed to trigger archive job');
-        }
+            const response=await fetch('/api/logs/archive-now',{method:'POST'});
+            const result=await response.json() as Partial<RetentionResult>;
+            if(!response.ok||result.success!==true)throw new Error(result.message||'Failed to trigger archive job');
+            setSuccess(result.message||`Archived ${result.archiveResult?.archived??0} logs and deleted ${result.hardDeleteResult?.deleted??0} eligible archived logs.`);
+            await fetchData();
+            window.dispatchEvent(new Event('system-logs-changed'));
+        }catch(err){setError(err instanceof Error?err.message:'Failed to trigger archive job');}
+        finally{setIsArchiving(false);}
     };
 
     if (isLoading) {
@@ -330,15 +328,16 @@ export function LogRetentionManager() {
                             variant="soft" 
                             color="blue"
                             onClick={manualArchive}
+                            disabled={isArchiving}
                             size="2"
                         >
                             <ClockIcon />
-                            Run Archive Now
+                            {isArchiving?'Archiving…':'Run Archive Now'}
                         </Button>
                     </Flex>
                     
                     <Text size="2" color="gray" mt="2">
-                        Archived logs will be permanently deleted after {settings.log_hard_delete_delay} days.
+                        Only logs older than {settings.log_retention_days} days are archived. Permanent deletion requires an entry age over {Number(settings.log_retention_days)+Number(settings.log_hard_delete_delay)} days.
                         Export them first if you need to preserve the data.
                     </Text>
                 </Box>

@@ -56,7 +56,6 @@ logosophe/
 │   │   │   └── locales/     # Translation files (5 languages)
 │   │   ├── migrations/      # Database migrations
 │   │   └── scripts/         # Development scripts
-│   └── email-worker/        # Cloudflare Worker for contact forms
 ├── packages/
 │   ├── common/              # Shared utilities, components, and types
 │   ├── database/            # Database schemas and migrations
@@ -324,6 +323,13 @@ await normalizedLogging.logMediaOperations({
 4. Add tests if applicable
 5. Submit a pull request
 
+## Email delivery
+
+Public contact forms and tenant applications are delivered directly by the main
+Worker using its existing `AUTH_RESEND_KEY`. Set `EMAIL_FROM_ADDRESS` and
+`EMAIL_TO_ADDRESS` in the main Worker configuration. No separate email service,
+email Worker URL or email deployment workflow is needed. See `DOCO/EMAIL.md`.
+
 ## 📄 License
 
-This project is licensed under the MIT License. 
+This project is licensed under the MIT License.

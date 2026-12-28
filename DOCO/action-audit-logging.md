@@ -26,3 +26,11 @@ An audit entry for a multi-service action is written at the existing completion 
 `node scripts/test-action-audit.mjs` exercises actual routes and SQL against in-memory SQLite: actor and target accuracy; blocked/stale suppression; transactional rollback; metadata privacy; event categories; operational failure separation; tenant log/media isolation; spoof-resistant settings; retention changes; and mixed timestamp ordering. Run this from the worker app directory in the Logosophe monorepo, or the Anchorwrite repository root.
 
 In regular dev, perform one disposable role/grant or sharing change and inspect the log for the authenticated actor, correct tenant and target. As a tenant administrator, verify another tenant and an omitted tenant filter are rejected. Do not use production data for these checks.
+
+## Archive refresh and scheduled-policy follow-up
+
+Manual archive now refreshes both statistics and the log table. A zero-eligible run explains the retention rule; disabled archiving and failed transactions are reported as failures, even when an older server returns HTTP 200. The action button shows progress and blocks duplicate clicks.
+
+Manual and scheduled jobs now call the same `runLogRetention` helper. With a 90-day retention and seven-day delay, records first become purge-eligible after 97 days from their timestamps. The old cron used seven days alone and could immediately delete newly archived records. The shared job commits mutations and action audits together, so an audit-write failure rolls back the archive/purge transaction. No local or production log data was changed while implementing this fix.
+
+Validation: actual API/cron handlers against in-memory SQLite, TypeScript, and a real Radix browser fixture proving statistics/table refresh, no-eligible feedback and disabled/error handling. The browser fixture mocks every API request and sends no email. `test-log-retention.mjs` runs in the existing CI job; browser checks are manual-only.
